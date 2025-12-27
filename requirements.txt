@@ -4,3 +4,5 @@ plotly
 openpyxl
 groq
 tabulate
+folium
+streamlit-folium

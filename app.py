@@ -7,6 +7,311 @@ import os
 import base64
 from groq import Groq
 import re
+import time
+import streamlit.components.v1 as components
+import folium
+from streamlit_folium import folium_static
+import hashlib
+
+# ============================================
+# USER AUTHENTICATION SYSTEM
+# ============================================
+
+# Hardcoded user credentials (Email: Password)
+# Password stored as SHA-256 hash for basic security
+USER_CREDENTIALS = {
+    # Admin & Default User
+    "admin@pln.co.id": hashlib.sha256("admin123".encode()).hexdigest(),
+    "user@pln.co.id": hashlib.sha256("user123".encode()).hexdigest(),
+    
+    # Bidang & UPT (Password: mtu@2025)
+    "tr@ns": hashlib.sha256("mtu@2025".encode()).hexdigest(),   # Transmisi
+    "m@nset": hashlib.sha256("mtu@2025".encode()).hexdigest(),  # Manset
+    "@enjin": hashlib.sha256("mtu@2025".encode()).hexdigest(),  # Enjin
+    "@mks": hashlib.sha256("mtu@2025".encode()).hexdigest(),    # UPT Makassar
+    "@plu": hashlib.sha256("mtu@2025".encode()).hexdigest(),    # UPT Palu
+    "@mdo": hashlib.sha256("mtu@2025".encode()).hexdigest(),    # UPT Manado
+    "@kdi": hashlib.sha256("mtu@2025".encode()).hexdigest(),    # UPT Kendari
+}
+
+# Initialize session state for authentication
+if 'authenticated' not in st.session_state:
+    st.session_state.authenticated = False
+if 'current_user' not in st.session_state:
+    st.session_state.current_user = None
+if 'registered_users' not in st.session_state:
+    st.session_state.registered_users = USER_CREDENTIALS.copy()
+
+def hash_password(password):
+    """Hash password using SHA-256"""
+    return hashlib.sha256(password.encode()).hexdigest()
+
+def login_page():
+    """Display professional login page with PLN corporate branding"""
+    
+    # Load logos from assets
+    def get_img_as_base64(file_path):
+        with open(file_path, "rb") as f:
+            data = f.read()
+            return base64.b64encode(data).decode('utf-8').strip()
+    
+    # Load PLN and Danantara logos
+    pln_path = "assets/pln.jpg"
+    danantara_path = "assets/danantara1.jpg"
+    
+    pln_logo = f"data:image/jpeg;base64,{get_img_as_base64(pln_path)}" if os.path.exists(pln_path) else ""
+    danantara_logo = f"data:image/jpeg;base64,{get_img_as_base64(danantara_path)}" if os.path.exists(danantara_path) else ""
+    
+    st.markdown(f"""
+    <style>
+        /* =========================================
+           LOGIN PAGE STYLING
+           ========================================= */
+        
+        /* Change the MAIN container to be the Card */
+        .block-container {{
+            max-width: 550px !important;
+            margin: 60px auto !important;
+            padding: 50px 40px !important;
+            background: #FFFFFF;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.08);
+            border: 1px solid #F1F5F9;
+            border-top: 6px solid #169BAE; /* PLN Accent Color */
+        }}
+        
+        /* Page Background */
+        .stApp {{
+            background: linear-gradient(135deg, #F8FAFC 0%, #E2E8F0 100%);
+            background-color: #F8FAFC;
+        }}
+        
+        /* Hide default Streamlit elements */
+        #MainMenu {{visibility: hidden;}}
+        footer {{visibility: hidden;}}
+        header {{visibility: hidden;}}
+        .stDeployButton {{display: none;}}
+        
+        /* Logo section adjustment */
+        .logo-section {{
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 40px;
+            margin-bottom: 25px;
+        }}
+        
+        .logo-img {{
+            height: 80px;
+            width: auto;
+            object-fit: contain;
+            transition: transform 0.3s ease;
+        }}
+        
+        .logo-img:hover {{
+            transform: scale(1.05);
+        }}
+        
+        /* Title adjustments */
+        .login-title {{
+            text-align: center;
+            color: #1E293B;
+            font-size: 1.8rem;
+            font-weight: 800;
+            margin-bottom: 5px;
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            letter-spacing: -0.5px;
+        }}
+        
+        .login-subtitle {{
+            text-align: center;
+            color: #64748B;
+            font-size: 0.95rem;
+            margin-bottom: 35px;
+        }}
+        
+        /* Input Fields styling */
+        .stTextInput > div > div > input {{
+            background-color: #F8FAFC;
+            border: 1.5px solid #E2E8F0;
+            border-radius: 10px;
+            padding: 12px 15px;
+            font-size: 1rem;
+            color: #334155;
+            transition: all 0.3s ease;
+        }}
+        
+        .stTextInput > div > div > input:focus {{
+            background-color: #FFFFFF;
+            border-color: #169BAE;
+            box-shadow: 0 0 0 3px rgba(22, 155, 174, 0.15);
+        }}
+        
+        /* Input Labels */
+        .stTextInput > label {{
+            color: #475569;
+            font-weight: 600;
+            font-size: 0.9rem;
+            margin-bottom: 5px;
+        }}
+        
+        /* Buttons */
+        .stButton > button {{
+            width: 100%;
+            border-radius: 10px;
+            padding: 14px 20px;
+            font-weight: 600;
+            border: none;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }}
+        
+        /* Primary Button (Masuk) */
+        .stButton > button[kind="primary"] {{
+            background: linear-gradient(135deg, #169BAE 0%, #0E7490 100%);
+            color: white;
+            box-shadow: 0 4px 10px rgba(22, 155, 174, 0.2);
+        }}
+        
+        .stButton > button[kind="primary"]:hover {{
+            transform: translateY(-2px);
+            box-shadow: 0 6px 15px rgba(22, 155, 174, 0.3);
+        }}
+        
+        /* Secondary Button (Bersihkan) */
+        .stButton > button[kind="secondary"] {{
+            background-color: #FFFFFF;
+            border: 1.5px solid #E2E8F0;
+            color: #64748B;
+        }}
+        
+        .stButton > button[kind="secondary"]:hover {{
+            background-color: #F8FAFC;
+            border-color: #CBD5E1;
+            color: #334155;
+        }}
+        
+        /* Remove spacing above content */
+        .main .block-container {{
+            padding-top: 3rem; 
+        }}
+        
+    </style>
+    """, unsafe_allow_html=True)
+    
+    # --- CONTENT START (Inside the styled block-container) ---
+    
+    # Logo section
+    if pln_logo and danantara_logo:
+        st.markdown(f"""
+        <div class="logo-section">
+            <img src="{danantara_logo}" class="logo-img" alt="Danantara">
+            <img src="{pln_logo}" class="logo-img" alt="PLN">
+        </div>
+        """, unsafe_allow_html=True)
+    
+    # Title
+    st.markdown('<div class="login-title">Monitoring Usulan Penggantian MTU</div>', unsafe_allow_html=True)
+    st.markdown('<div class="login-subtitle">PT PLN (Persero)</div>', unsafe_allow_html=True)
+    
+    # Login form
+    st.markdown("### Masuk ke Dashboard")
+    email = st.text_input("Email", key="login_email", placeholder="contoh: user@pln.co.id")
+    password = st.text_input("Password", type="password", key="login_password", placeholder="Masukkan password Anda")
+    
+    st.write("")  # Spacing
+    
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("Masuk", type="primary", use_container_width=True):
+            if email and password:
+                hashed_pw = hash_password(password)
+                if email in st.session_state.registered_users and st.session_state.registered_users[email] == hashed_pw:
+                    # -- LOGIN SUCCESS ANIMATION --
+                    msg = st.empty()
+                    msg.success(f"Login berhasil! Selamat datang, {email.split('@')[0]}!")
+                    
+                    # Aesthetic loading delay
+                    with st.spinner("Memverifikasi kredensial..."):
+                        time.sleep(0.8)
+                    
+                    with st.spinner("Mengakses Dashboard..."):
+                        time.sleep(0.7)
+                    
+                    st.session_state.authenticated = True
+                    st.session_state.current_user = email
+                    st.rerun()
+                else:
+                    st.error("Email atau password tidak valid.")
+            else:
+                st.warning("Mohon lengkapi email dan password.")
+    
+    with col2:
+        if st.button("Bersihkan", type="secondary", use_container_width=True):
+            st.rerun()
+
+def reset_layout_style():
+    """Reset the block container style for the main dashboard"""
+    st.markdown("""
+    <style>
+        /* Reset Container Style for Dashboard */
+        .block-container {
+            max-width: 100% !important;
+            margin: 0 auto !important;
+            padding: 2rem 1rem 1rem 1rem !important;
+            background: transparent;
+            box-shadow: none;
+            border: none;
+            border-top: none;
+        }
+        .stApp {
+            background: #FFFFFF;
+        }
+        
+        /* Sidebar Logout Button Styling */
+        /* Target buttons inside sidebar */
+        section[data-testid="stSidebar"] .stButton button {
+            background-color: transparent !important;
+            color: #EF4444 !important; /* Professional Red */
+            border: 1.5px solid #EF4444 !important;
+            border-radius: 10px !important;
+            font-weight: 600 !important;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
+            padding: 8px 16px !important;
+        }
+        
+        section[data-testid="stSidebar"] .stButton button:hover {
+            background-color: #EF4444 !important;
+            color: white !important;
+            border-color: #EF4444 !important;
+            box-shadow: 0 4px 12px rgba(239, 68, 68, 0.2) !important;
+            transform: translateY(-2px);
+        }
+        
+        /* Adjust sidebar content spacing */
+        section[data-testid="stSidebar"] .block-container {
+            padding-top: 2rem !important;
+        }
+    </style>
+    """, unsafe_allow_html=True)
+
+def logout():
+    """Logout current user"""
+    st.session_state.authenticated = False
+    st.session_state.current_user = None
+    st.rerun()
+
+# ============================================
+# AUTHENTICATION CHECK
+# ============================================
+
+# If not authenticated, show login page and stop execution
+if not st.session_state.authenticated:
+    login_page()
+    st.stop()
+
+# ============================================
+# MAIN DASHBOARD (Protected Content)
+# ============================================
 
 # --- Page Config ---
 st.set_page_config(
@@ -19,7 +324,7 @@ st.set_page_config(
 # --- Light Theme & Custom Header ---
 st.markdown("""
 <style>
-    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=Poppins:wght@300;400;500;600;700;800;900&display=swap');
 
     /* --- Corporate Light Theme (PLN Style) --- */
     html, body, [class*="css"], .stMarkdown, .stText, .stCaption {
@@ -27,9 +332,26 @@ st.markdown("""
         color: #0F172A !important;
         background-color: #F8FAFC;
     }
+
+    /* Custom Loading Spinner */
+    .stSpinner > div > div {
+        border-top-color: #169BAE !important;
+    }
+    
+    /* Ensure body doesn't restrict fixed positioning */
+    body {
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
+    }
     
     .stApp {
         background-color: #F8FAFC;
+        overflow-x: hidden !important;
+    }
+    
+    /* Main container should not restrict fixed children */
+    .main {
+        overflow: visible !important;
     }
 
     /* Sidebar - Clean White */
@@ -63,58 +385,88 @@ st.markdown("""
         border: 1px solid #BAE6FD;
     }
 
+    /* Keep Streamlit's default header minimal but visible for sidebar button */
+    header[data-testid="stHeader"] {
+        background-color: transparent !important;
+        backdrop-filter: none !important;
+        z-index: 100000 !important;
+        transition: transform 0.3s ease-in-out;
+    }
+    
+    /* Auto-hide header on scroll down */
+    header[data-testid="stHeader"].header-hidden {
+        transform: translateY(-100%);
+    }
+    
+    /* Ensure sidebar toggle button is visible */
+    button[kind="header"] {
+        z-index: 100001 !important;
+    }
+    
     /* Header Container - "Asset Health Index" Style */
     .header-container {
-        background-color: #169BAE; /* User specific request */
+        background-color: #169BAE; 
         color: white;
-        height: 80px; /* Slightly taller */
+        height: 80px; 
         
-        /* EXPAND TO FULL WIDTH (Negative Margins to override Streamlit Padding) */
-        margin-top: -5rem; /* Pull up to top */
-        margin-left: -5rem; /* Pull left to edge */
-        margin-right: -5rem; /* Pull right to edge */
+        /* FIXED POSITIONING - Sticky at top - Always on top */
+        position: fixed !important;
+        top: 3rem !important;
+        left: 0 !important;
+        right: 0 !important;
+        width: 100% !important;
         
-        padding-left: 6rem; /* Interior padding to align text */
-        padding-right: 0; /* Remove right padding to let White Logo Area touch edge */
+        padding-left: 0;
+        padding-right: 0; 
         
-        margin-bottom: 25px;
+        margin-bottom: 0;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        box-shadow: 0 4px 6px rgba(0,0,0,0.1);
         overflow: hidden;
-        position: relative;
-        z-index: 99;
+        z-index: 99999 !important;
+        
+        /* Smooth transition for auto-hide effect */
+        transition: transform 0.3s ease-in-out, opacity 0.3s ease-in-out;
+    }
+    
+    /* Header hidden state - slides up */
+    .header-container.header-hidden {
+        transform: translateY(-100%);
+        opacity: 0;
     }
 
     /* Responsive adjustment */
     @media (max-width: 50rem) {
         .header-container {
-            margin-left: -1rem;
-            margin-right: -1rem;
-            padding-left: 1rem;
+            padding-left: 0;
         }
     }
 
     /* Left side: Title */
     .header-title-wrapper {
-        background-color: #169BAE; /* User specific request */
+        background-color: #169BAE; 
         height: 100%;
         display: flex;
         align-items: center;
-        padding-left: 2rem; /* Restore padding for spacing */
-        flex-grow: 1;
+        justify-content: flex-end; 
+        padding-left: 2rem;
+        padding-right: 1rem;
+        flex: 1;
     }
     
     .header-title {
-        font-size: 1.4rem;
-        font-weight: 800;
-        letter-spacing: 0.5px;
+        font-family: 'Poppins', sans-serif !important;
+        font-size: 1.5rem; 
+        font-weight: 700; 
+        letter-spacing: 1.5px; 
         text-transform: uppercase;
         margin: 0;
         color: #ffffff !important;
         white-space: nowrap;
-        padding-top: 5px; /* Push down to center uppercase text optically */
+        text-align: center;
+        line-height: 1.2;
     }
 
     /* Right side container */
@@ -123,7 +475,7 @@ st.markdown("""
         height: 100%;
         position: relative;
         align-items: center;
-        background-color: transparent; /* Changed from white to transparent to allow image blending */
+        background-color: transparent; 
     }
     
     /* The slash image container */
@@ -131,10 +483,12 @@ st.markdown("""
         height: 100%;
         width: auto;
         display: flex; 
+        align-items: center;
+        margin-right: -1px;
     }
     
     .slash-img {
-        height: 80px; /* Match header height exactly */
+        height: 80px; 
         width: auto;
         display: block;
     }
@@ -144,22 +498,27 @@ st.markdown("""
         background-color: white;
         display: flex;
         align-items: center;
-        padding-right: 3rem; /* Add padding here inside the white block */
-        padding-left: 10px; 
+        justify-content: center;
+        padding-right: 3.5rem; 
+        padding-left: 2rem;
+        gap: 30px; 
+        min-width: 200px;
     }
     
     .logo-img {
-        height: 45px;
+        height: auto; 
+        width: auto;
         object-fit: contain;
+        max-height: 85px;
     }
-
+    
     /* Metric Cards - Clean & Professional */
     .metric-box {
         background: #FFFFFF;
         border: 1px solid #E2E8F0;
         border-radius: 12px;
         padding: 24px;
-        box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px 0 rgba(0, 0, 0, 0.03); /* Soft shadow */
+        box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px 0 rgba(0, 0, 0, 0.03); 
         min-height: 140px; 
         display: flex;
         flex-direction: column;
@@ -223,7 +582,6 @@ st.markdown("""
         background-color: #FFFFFF;
         border: 1px solid #E2E8F0;
         border-radius: 8px;
-        /* Removed overflow:hidden to prevent disappearance */
     }
 
     /* Target the table header specifically for "PLN Theme Mix" */
@@ -241,10 +599,6 @@ st.markdown("""
         border-bottom: 1px solid #F1F5F9;
     }
     
-    /* Alternating row effect (Zebra striping) attempt for readability */
-    /* Note: Streamlit Glide Grid is canvas based, CSS zebra striping might be limited, 
-       but we ensure the base background is white */
-    
     /* Fix Streamlit widgets contrast */
     div[data-testid="stExpander"] {
         background-color: #FFFFFF !important;
@@ -261,14 +615,84 @@ st.markdown("""
     
     .stApp > header { background-color: transparent !important; }
     
+    /* Push main content down to account for fixed header */
+    .main .block-container {
+        padding-top: 140px !important; /* 3rem (48px) Streamlit header + 80px custom header + 12px margin */
+    }
+    
     /* Remove any scrollbar ugliness */
-    ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track { background: #F1F5F9; }
     ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 4px; }
     ::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
 </style>
 
-</style>
+<script>
+    // Force header to be outside Streamlit container and append to body
+    document.addEventListener('DOMContentLoaded', function() {
+        setTimeout(function() {
+            const header = document.querySelector('.header-container');
+            if (header && header.parentElement) {
+                // Move header to body if not already there
+                if (header.parentElement.tagName !== 'BODY') {
+                    document.body.appendChild(header);
+                }
+                // Ensure fixed positioning is applied
+                header.style.position = 'fixed';
+                header.style.top = '3rem';
+                header.style.left = '0';
+                header.style.right = '0';
+                header.style.width = '100%';
+                header.style.zIndex = '99999';
+            }
+        }, 100);
+    });
+    
+    // Also run on Streamlit rerun
+    window.addEventListener('load', function() {
+        setTimeout(function() {
+            const header = document.querySelector('.header-container');
+            if (header) {
+                if (header.parentElement && header.parentElement.tagName !== 'BODY') {
+                    document.body.appendChild(header);
+                }
+                header.style.position = 'fixed';
+                header.style.top = '3rem';
+                header.style.left = '0';
+                header.style.right = '0';
+                header.style.width = '100%';
+                header.style.zIndex = '99999';
+            }
+        }, 200);
+    });
+    
+    // Auto-hide header on scroll down, show on scroll up
+    let lastScrollTop = 0;
+    let scrollThreshold = 10; // Minimum scroll distance to trigger hide/show
+    
+    window.addEventListener('scroll', function() {
+        const header = document.querySelector('.header-container');
+        const streamlitHeader = document.querySelector('header[data-testid="stHeader"]');
+        const currentScroll = window.pageYOffset || document.documentElement.scrollTop;
+        
+        // Prevent negative values on bounce scroll (mobile)
+        if (currentScroll < 0) return;
+        
+        // Check if scrolled enough to trigger effect
+        if (Math.abs(currentScroll - lastScrollTop) < scrollThreshold) return;
+        
+        if (currentScroll > lastScrollTop && currentScroll > 100) {
+            // Scrolling DOWN & past threshold - hide header
+            if (header) header.classList.add('header-hidden');
+            if (streamlitHeader) streamlitHeader.classList.add('header-hidden');
+        } else {
+            // Scrolling UP - show header
+            if (header) header.classList.remove('header-hidden');
+            if (streamlitHeader) streamlitHeader.classList.remove('header-hidden');
+        }
+        
+        lastScrollTop = currentScroll;
+    });
+</script>
 """, unsafe_allow_html=True)
 
 # --- Data Loading ---
@@ -283,10 +707,71 @@ def load_data():
         df.columns = df.columns.str.strip()
         return df
     except Exception as e:
-        st.error(f"Failed to load data: {e}")
+        st.error(f"Error loading main data: {e}")
         return pd.DataFrame()
 
-df = load_data()
+@st.cache_data(ttl=60)
+def load_tier_data():
+    """Load coordinate data from 'tier' sheet"""
+    # GID for tier sheet (provided by user)
+    tier_url = "https://docs.google.com/spreadsheets/d/1WM4zHhysstk2LXlpRM3bgyJ800O47EyCYn5N5jvYXB4/export?format=csv&gid=750587734"
+    
+    try:
+        df_tier = pd.read_csv(tier_url, header=0)
+        df_tier.columns = df_tier.columns.str.strip()
+        
+        # Parse Coord column (format: lat,lon)
+        if 'Coord' in df_tier.columns:
+            # Split Coord into Latitude and Longitude
+            coord_split = df_tier['Coord'].astype(str).str.split(',', expand=True)
+            if coord_split.shape[1] >= 2:
+                df_tier['Latitude'] = pd.to_numeric(coord_split[0], errors='coerce')
+                df_tier['Longitude'] = pd.to_numeric(coord_split[1], errors='coerce')
+        
+        return df_tier
+    except Exception as e:
+        st.warning(f"Could not load tier data: {e}")
+        return pd.DataFrame()
+
+def merge_with_coordinates(df_main, df_tier):
+    """Merge main data with tier coordinates"""
+    if df_tier.empty or 'Latitude' not in df_tier.columns:
+        return df_main
+    
+    # Find common column for merging (Gardu Induk or Lv4)
+    merge_col = None
+    if 'Gardu Induk' in df_main.columns and 'Lv4' in df_tier.columns:
+        merge_col = ('Gardu Induk', 'Lv4')
+    elif 'Gardu Induk' in df_main.columns and 'Gardu Induk' in df_tier.columns:
+        merge_col = ('Gardu Induk', 'Gardu Induk')
+    
+    if merge_col:
+        # Select only needed columns from tier
+        tier_coords = df_tier[['Lv4' if 'Lv4' in df_tier.columns else 'Gardu Induk', 'Latitude', 'Longitude']].drop_duplicates()
+        tier_coords.columns = [merge_col[1], 'Latitude', 'Longitude']
+        
+        # Merge
+        df_merged = df_main.merge(
+            tier_coords,
+            left_on=merge_col[0],
+            right_on=merge_col[1],
+            how='left'
+        )
+        
+        return df_merged
+    
+    return df_main
+
+# Load data with spinner animation
+with st.spinner("Sedang menghubungkan ke server..."):
+    df = load_data()
+    
+    # Load tier data with coordinates
+    df_tier = load_tier_data()
+    
+    # Merge main data with coordinates
+    if not df.empty and not df_tier.empty:
+        df = merge_with_coordinates(df, df_tier)
 
 # --- Helpers ---
 def clean_year(val):
@@ -441,11 +926,127 @@ def get_chart_insight(client, context, chart_type):
     except Exception as e:
         return f"Error: {str(e)}"
 
+# --- Helper for Map Creation ---
+def create_mtu_map(df_with_coords):
+    """
+    Create interactive Folium map with MTU locations
+    Color-coded by AHI condition
+    """
+    # Center map on Indonesia
+    m = folium.Map(
+        location=[-2.5, 118.0],  # Center of Indonesia
+        zoom_start=5,
+        tiles='OpenStreetMap'
+    )
+    
+    # Define color mapping based on AHI
+    def get_marker_color(ahi):
+        try:
+            ahi_val = float(ahi)
+            if ahi_val >= 5:
+                return 'red'  # Sangat Buruk
+            elif ahi_val >= 4:
+                return 'orange'  # Buruk
+            elif ahi_val >= 3:
+                return 'yellow'  # Cukup
+            else:
+                return 'green'  # Baik
+        except:
+            return 'gray'  # Unknown
+    
+    # Add markers for each location
+    for idx, row in df_with_coords.iterrows():
+        try:
+            # Get coordinates - try different possible column names
+            lat = None
+            lon = None
+            
+            # Try common coordinate column names
+            for lat_col in ['Latitude', 'Lat', 'latitude', 'lat', 'LATITUDE']:
+                if lat_col in df_with_coords.columns and pd.notna(row.get(lat_col)):
+                    lat = float(row[lat_col])
+                    break
+            
+            for lon_col in ['Longitude', 'Lon', 'Long', 'longitude', 'lon', 'LONGITUDE']:
+                if lon_col in df_with_coords.columns and pd.notna(row.get(lon_col)):
+                    lon = float(row[lon_col])
+                    break
+            
+            # Skip if coordinates not found
+            if lat is None or lon is None:
+                continue
+            
+            # Validate coordinates (Indonesia bounds)
+            if not (-11 <= lat <= 6 and 95 <= lon <= 141):
+                continue
+            
+            # Get marker color based on AHI
+            marker_color = get_marker_color(row.get('AHI', 0))
+            
+            # Create popup content
+            popup_html = f"""
+            <div style="font-family: 'Plus Jakarta Sans', sans-serif; min-width: 200px;">
+                <h4 style="margin: 0 0 10px 0; color: #169BAE;">{row.get('Gardu Induk', 'N/A')}</h4>
+                <table style="width: 100%; font-size: 12px;">
+                    <tr><td><b>UPT:</b></td><td>{row.get('UPT', 'N/A')}</td></tr>
+                    <tr><td><b>Bay:</b></td><td>{row.get('Bay', 'N/A')}</td></tr>
+                    <tr><td><b>AHI:</b></td><td><b style="color: {marker_color};">{row.get('AHI', 'N/A')}</b></td></tr>
+                    <tr><td><b>Kriteria:</b></td><td>{row.get('Kriteria Usulan', 'N/A')}</td></tr>
+                    <tr><td><b>Tahun Usulan:</b></td><td>{row.get('Tahun Usulan', 'N/A')}</td></tr>
+                </table>
+            </div>
+            """
+            
+            # Add marker
+            folium.Marker(
+                location=[lat, lon],
+                popup=folium.Popup(popup_html, max_width=300),
+                tooltip=f"{row.get('Gardu Induk', 'N/A')} - AHI: {row.get('AHI', 'N/A')}",
+            ).add_to(m)
+            
+        except Exception as e:
+            # Skip problematic rows
+            continue
+    
+    return m
+
 # --- Sidebar ---
 with st.sidebar:
+    # Reset layout styles when in dashboard mode
+    if st.session_state.get('authenticated', False):
+        reset_layout_style()
+
+    # User info and logout button
+    st.markdown(f"👤 **User:** {st.session_state.current_user}")
+    if st.button("Logout", use_container_width=True):
+        logout()
+    st.write("---")
+    
     st.markdown("## Filter Dashboard")
     st.caption("Monitoring Usulan Penggantian MTU")
     st.write("---")
+    
+    # --- Filter Kategori Utama (moved from main content) ---
+    st.markdown("### Filter Kategori Utama")
+    nav_filter = st.radio(
+        "Pilih Kategori:",
+        ["All Data", "Anomali", "Obsolete", "Uprating"],
+        horizontal=False,
+        key="nav_filter_main"
+    )
+    
+    # Show active filter indicator
+    if nav_filter == "Anomali":
+        st.info("📊 Menampilkan: **Anomali**")
+    elif nav_filter == "Obsolete":
+        st.warning("📊 Menampilkan: **Obsolete/Peremajaan**")
+    elif nav_filter == "Uprating":
+        st.success("📊 Menampilkan: **Uprating**")
+    else:
+        st.info("📊 Menampilkan: **Semua Data**")
+    
+    st.write("---")
+    # -------------------------------------------------------
     
     if not df.empty:
         # Calculate Umur and Resiko first (needed for priority calculation)
@@ -506,16 +1107,30 @@ with st.sidebar:
              df['Prioritas_Finale'] = 'Unknown'
 
 
-        # Filter UPT - default semua UPT terpilih
+        # Filter UPT - Dropdown dengan Checkbox
         upt_list = sorted(list(df['UPT'].dropna().unique()))
         if upt_list:
-            selected_upt = st.multiselect("UPT", upt_list, default=upt_list)
-            # Jika tidak ada yang dipilih, gunakan semua UPT (default behavior)
-            if not selected_upt:
-                selected_upt = upt_list
-            # Simpan di session state untuk digunakan di tabel summary
-            st.session_state['selected_upt'] = selected_upt
-            filtered_df = df[df['UPT'].isin(selected_upt)]
+            with st.expander("UPT", expanded=False):
+                # Select All checkbox
+                select_all_upt = st.checkbox("Pilih Semua UPT", value=True, key="select_all_upt")
+                
+                # Initialize selected_upt from session state or default to all
+                if 'selected_upt' not in st.session_state or select_all_upt:
+                    st.session_state['selected_upt'] = upt_list.copy()
+                
+                selected_upt = []
+                for upt in upt_list:
+                    # If select_all is checked, all should be checked
+                    default_val = select_all_upt or (upt in st.session_state.get('selected_upt', []))
+                    if st.checkbox(upt, value=default_val, key=f"upt_{upt}"):
+                        selected_upt.append(upt)
+                
+                # Jika tidak ada yang dipilih, gunakan semua UPT
+                if not selected_upt:
+                    selected_upt = upt_list
+                
+                st.session_state['selected_upt'] = selected_upt
+                filtered_df = df[df['UPT'].isin(selected_upt)]
         else:
             filtered_df = df
             st.session_state['selected_upt'] = []
@@ -550,7 +1165,7 @@ with st.sidebar:
         # Simpan filtered_df sebelum filter Kriteria (yg detail)/Tahun untuk perhitungan per UPT
         filtered_df_before_criteria = filtered_df.copy()
         
-        # Filter Kriteria Usulan - default semua kriteria terpilih
+        # Filter Kriteria Usulan - Dropdown dengan Checkbox
         # IMPORTANT: Get kriteria list from ALL selected UPTs, not just filtered_df
         # This ensures all criteria from all selected UPTs are available
         if 'Kriteria Usulan' in df.columns and not df.empty:
@@ -563,12 +1178,24 @@ with st.sidebar:
             kriteria_list = sorted(list(df_selected_upts['Kriteria Usulan'].dropna().unique()))
             
             if kriteria_list:
-                selected_kriteria = st.multiselect("Kriteria Usulan", kriteria_list, default=kriteria_list)
-                # Jika tidak ada yang dipilih, gunakan semua kriteria (default behavior)
-                if not selected_kriteria:
-                    selected_kriteria = kriteria_list
-                # Simpan di session state
-                st.session_state['selected_kriteria'] = selected_kriteria
+                with st.expander("Kriteria Usulan", expanded=False):
+                    # Select All checkbox
+                    select_all_kriteria = st.checkbox("Pilih Semua Kriteria", value=True, key="select_all_kriteria")
+                    
+                    if 'selected_kriteria' not in st.session_state or select_all_kriteria:
+                        st.session_state['selected_kriteria'] = kriteria_list.copy()
+                    
+                    selected_kriteria = []
+                    for kriteria in kriteria_list:
+                        default_val = select_all_kriteria or (kriteria in st.session_state.get('selected_kriteria', []))
+                        if st.checkbox(kriteria, value=default_val, key=f"kriteria_{kriteria}"):
+                            selected_kriteria.append(kriteria)
+                    
+                    # Jika tidak ada yang dipilih, gunakan semua kriteria
+                    if not selected_kriteria:
+                        selected_kriteria = kriteria_list
+                    
+                    st.session_state['selected_kriteria'] = selected_kriteria
                 # Apply filter to filtered_df
                 # Handle NaN/None values - include them if they exist
                 if 'Kriteria Usulan' in filtered_df.columns:
@@ -591,7 +1218,7 @@ with st.sidebar:
         else:
             st.session_state['selected_kriteria'] = []
         
-        # Filter Tahun Usulan - default semua tahun terpilih
+        # Filter Tahun Usulan - Dropdown dengan Checkbox
         # IMPORTANT: Get tahun list from ALL selected UPTs, not just filtered_df
         plan_cols = [c for c in df.columns if 'tahun usulan' in c.lower() or 'rencana tahun' in c.lower()]
         plan_col = plan_cols[0] if plan_cols else None
@@ -607,12 +1234,24 @@ with st.sidebar:
             available_years = sorted([y for y in df_selected_upts['Clean_Year_Plan'].dropna().unique() if y is not None])
             
             if available_years:
-                selected_years = st.multiselect("Tahun Usulan", available_years, default=available_years)
-                # Jika tidak ada yang dipilih, gunakan semua tahun (default behavior)
-                if not selected_years:
-                    selected_years = available_years
-                # Simpan di session state
-                st.session_state['selected_years'] = selected_years
+                with st.expander("Tahun Usulan", expanded=False):
+                    # Select All checkbox
+                    select_all_years = st.checkbox("Pilih Semua Tahun", value=True, key="select_all_years")
+                    
+                    if 'selected_years' not in st.session_state or select_all_years:
+                        st.session_state['selected_years'] = available_years.copy()
+                    
+                    selected_years = []
+                    for year in available_years:
+                        default_val = select_all_years or (year in st.session_state.get('selected_years', []))
+                        if st.checkbox(str(year), value=default_val, key=f"year_{year}"):
+                            selected_years.append(year)
+                    
+                    # Jika tidak ada yang dipilih, gunakan semua tahun
+                    if not selected_years:
+                        selected_years = available_years
+                    
+                    st.session_state['selected_years'] = selected_years
                 # Apply to filtered_df
                 # Handle NaN/None values - include them if they exist
                 if plan_col in filtered_df.columns:
@@ -630,28 +1269,64 @@ with st.sidebar:
             filtered_df['Clean_Year_Plan'] = None
             st.session_state['selected_years'] = []
         
-        # Filter Tahun Disetujui - default semua tahun terpilih
-        approval_cols = [c for c in filtered_df.columns if 'no surat' in c.lower() or 'tahun disetujui' in c.lower()]
-        if approval_cols and not filtered_df.empty:
-            approval_col = approval_cols[0]
-            # Extract year from No Surat Usulan if it contains year
-            if 'Clean_Year_Approval' not in filtered_df_before_criteria.columns:
-                filtered_df_before_criteria['Clean_Year_Approval'] = filtered_df_before_criteria[approval_col].apply(clean_year)
-            filtered_df['Clean_Year_Approval'] = filtered_df[approval_col].apply(clean_year)
-            available_approval_years = sorted([y for y in filtered_df['Clean_Year_Approval'].dropna().unique() if y is not None])
-            if available_approval_years:
-                selected_approval_years = st.multiselect("Tahun Disetujui", available_approval_years, default=available_approval_years)
-                # Jika tidak ada yang dipilih, gunakan semua tahun (default behavior)
-                if not selected_approval_years:
-                    selected_approval_years = available_approval_years
-                # Simpan di session state
-                st.session_state['selected_approval_years'] = selected_approval_years
-                # Handle NaN/None values - include them if they exist
-                mask = filtered_df['Clean_Year_Approval'].isin(selected_approval_years) | filtered_df['Clean_Year_Approval'].isna()
-                filtered_df = filtered_df[mask]
+        # Filter Tahun Disetujui - Dropdown dengan Checkbox
+        # Prioritize "Tahun Usulan Disetujui" column
+        approval_col = None
+        if 'Tahun Usulan Disetujui' in df.columns:
+            approval_col = 'Tahun Usulan Disetujui'
+        else:
+            # Fallback: search for any column containing 'disetujui'
+            approval_cols = [c for c in df.columns if 'disetujui' in c.lower()]
+            if approval_cols:
+                approval_col = approval_cols[0]
+        
+        if approval_col and not df.empty:
+            # Get tahun disetujui from all data for selected UPTs (before any other filters)
+            if selected_upt:
+                df_selected_upts_approval = df[df['UPT'].isin(selected_upt)].copy()
             else:
+                df_selected_upts_approval = df.copy()
+            
+            # Extract year
+            df_selected_upts_approval['Clean_Year_Approval'] = df_selected_upts_approval[approval_col].apply(clean_year)
+            available_approval_years = sorted([y for y in df_selected_upts_approval['Clean_Year_Approval'].dropna().unique() if y is not None])
+            
+            # Also create for filtered_df_before_criteria for summary calculations
+            if 'Clean_Year_Approval' not in filtered_df_before_criteria.columns and approval_col in filtered_df_before_criteria.columns:
+                filtered_df_before_criteria['Clean_Year_Approval'] = filtered_df_before_criteria[approval_col].apply(clean_year)
+            
+            if available_approval_years:
+                with st.expander("Tahun Disetujui", expanded=False):
+                    st.caption(f"Berdasarkan kolom: {approval_col}")
+                    # Select All checkbox
+                    select_all_approval = st.checkbox("Pilih Semua Tahun Disetujui", value=True, key="select_all_approval")
+                    
+                    if 'selected_approval_years' not in st.session_state or select_all_approval:
+                        st.session_state['selected_approval_years'] = available_approval_years.copy()
+                    
+                    selected_approval_years = []
+                    for year in available_approval_years:
+                        default_val = select_all_approval or (year in st.session_state.get('selected_approval_years', []))
+                        if st.checkbox(f"{int(year)}", value=default_val, key=f"approval_{year}"):
+                            selected_approval_years.append(year)
+                    
+                    # Jika tidak ada yang dipilih, gunakan semua tahun
+                    if not selected_approval_years:
+                        selected_approval_years = available_approval_years
+                    
+                    st.session_state['selected_approval_years'] = selected_approval_years
+                
+                # Apply to filtered_df
+                if approval_col in filtered_df.columns:
+                    filtered_df['Clean_Year_Approval'] = filtered_df[approval_col].apply(clean_year)
+                    # Handle NaN/None values - include them if they exist
+                    mask = filtered_df['Clean_Year_Approval'].isin(selected_approval_years) | filtered_df['Clean_Year_Approval'].isna()
+                    filtered_df = filtered_df[mask]
+            else:
+                # No data in column - show empty expander
                 st.session_state['selected_approval_years'] = []
         else:
+            # Column not found - filter won't appear
             filtered_df['Clean_Year_Approval'] = None
             st.session_state['selected_approval_years'] = []
             
@@ -696,59 +1371,156 @@ if filtered_df.empty:
     st.warning("No Data Available. Please check connection or filters.")
 else:
     # Header Title with Custom Design
-    # Logos: Using direct URLs to reliable sources
-    pln_logo = "https://upload.wikimedia.org/wikipedia/commons/2/20/Logo_PLN.png"
-    # Danantara: Using placeholder/text if not stable, but user wants 2 logos. 
-    # Since I don't have a reliable Danantara PNG URL, I will use a generic placeholder or the one found if it works.
-    # I'll use a placeholder structure for the second logo 
-    danantara_logo = "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9e/Plus_symbol.svg/1200px-Plus_symbol.svg.png" # Placeholder/Generic if Danantara not available direct hotline
-    # Actually, let's try to match the "Danantara" text or logo if possible.
-    # The user provided an image. The second logo is next to PLN. 
-    # I will put a placeholder image with alt text.
-    
     # Function to load local image as base64
     def get_img_as_base64(file_path):
         with open(file_path, "rb") as f:
             data = f.read()
             return base64.b64encode(data).decode('utf-8').strip()
 
-    # Determine Danantara/Garis logo source
+    # Define PLN Logo path
+    pln_path = "assets/pln.jpg"
+    if os.path.exists(pln_path):
+        pln_base64 = get_img_as_base64(pln_path)
+        pln_logo = f"data:image/jpeg;base64,{pln_base64}"
+    else:
+        pln_logo = "https://upload.wikimedia.org/wikipedia/commons/2/20/Logo_PLN.png"
+
+    # Determine Separator/Slash (Garis) Source
     garis_path = "assets/garis2.png"
     if os.path.exists(garis_path):
         garis_base64 = get_img_as_base64(garis_path)
-        danantara_logo = f"data:image/png;base64,{garis_base64}"
+        slash_img_src = f"data:image/png;base64,{garis_base64}"
     else:
-        # Fallback
-        danantara_logo = "https://cdn-icons-png.flaticon.com/512/9312/9312231.png"
+        # Fallback for separator
+        slash_img_src = "https://cdn-icons-png.flaticon.com/512/9312/9312231.png"
 
-    # Header HTML - Minimized to prevent rendering errors
-    # Using flexbox classes defined in CSS
-    st.markdown(f"""
-    <div class="header-container">
-        <div class="header-title-wrapper">
-            <div class="header-title">MONITORING USULAN PENGGANTIAN MTU</div>
-        </div>
-        <div class="header-right">
-            <div class="slash-separator" style="margin-right: -2px;">
-                <img src="{danantara_logo}" class="slash-img" style="height: 80px; width: auto; display: block;">
-            </div>
-            <div class="logo-area">
-                 <img src="{pln_logo}" class="logo-img" title="PLN Logo" style="height: 45px;">
-            </div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    # Determine Danantara Logo Source
+    danantara_path = "assets/danantara1.jpg"
+    if os.path.exists(danantara_path):
+        danantara_base64 = get_img_as_base64(danantara_path)
+        danantara_logo = f"data:image/jpeg;base64,{danantara_base64}"
+    else:
+        # Fallback using a generic logo or placeholder if local file missing
+        danantara_logo = "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9e/Plus_symbol.svg/1200px-Plus_symbol.svg.png" 
 
-    # --- Navbar Filter (Request: "filter untuk yang di navbarnya juga ya") ---
-    nav_filter = st.radio(
-        "Filter Tampilan Utama:",
-        ["All Data", "Anomali", "Obsolete", "Uprating"],
-        horizontal=True,
-        label_visibility="collapsed",
-        key="nav_filter_main"
-    )
+    # Header HTML - Using components.html for TRUE fixed positioning outside Streamlit container
+    # This ensures position: fixed works relative to viewport, not parent container
+    header_html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+        <style>
+            * {{
+                margin: 0;
+                padding: 0;
+                box-sizing: border-box;
+            }}
+            
+            body {{
+                margin: 0;
+                padding: 0;
+                overflow: hidden;
+            }}
+            
+            .header-container {{
+                background-color: #169BAE;
+                color: white;
+                height: 80px;
+                position: fixed;
+                top: 0;
+                left: 0;
+                right: 0;
+                width: 100%;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+                z-index: 99999;
+            }}
+            
+            .header-title-wrapper {{
+                background-color: #169BAE;
+                height: 100%;
+                display: flex;
+                align-items: center;
+                justify-content: flex-end;
+                padding-left: 2rem;
+                padding-right: 1rem;
+                flex: 1;
+            }}
+            
+            .header-title {{
+                font-family: 'Poppins', sans-serif;
+                font-size: 1.2rem;
+                font-weight: 700;
+                letter-spacing: 1.5px;
+                text-transform: uppercase;
+                color: #ffffff;
+                white-space: nowrap;
+                text-align: center;
+            }}
+            
+            .header-right {{
+                display: flex;
+                height: 100%;
+                align-items: center;
+            }}
+            
+            .slash-separator {{
+                height: 100%;
+                display: flex;
+                align-items: center;
+                margin-right: -2px;
+            }}
+            
+            .slash-img {{
+                height: 80px;
+                width: auto;
+            }}
+            
+            .logo-area {{
+                height: 100%;
+                background-color: white;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                padding-right: 3.5rem;
+                padding-left: 2rem;
+                gap: 30px;
+            }}
+            
+            .logo-img {{
+                height: auto;
+                width: auto;
+                object-fit: contain;
+                max-height: 85px;
+            }}
+        </style>
+    </head>
+    <body>
+        <div class="header-container">
+            <div class="header-title-wrapper">
+                <div class="header-title">MONITORING USULAN PENGGANTIAN MTU</div>
+            </div>
+            <div class="header-right">
+                <div class="slash-separator">
+                    <img src="{slash_img_src}" class="slash-img">
+                </div>
+                <div class="logo-area">
+                    <img src="{danantara_logo}" class="logo-img" title="Danantara Logo" style="height: 65px;">
+                    <img src="{pln_logo}" class="logo-img" title="PLN Logo" style="height: 55px;">
+                </div>
+            </div>
+        </div>
+    </body>
+    </html>
+    """
     
-    # Apply Navbar Filter (Direct String Logic for Robustness)
+    # Render header using components.html with fixed height
+    components.html(header_html, height=80, scrolling=False)
+
+    # Apply Navbar Filter (Now controlled from sidebar)
     # Determine the correct column name for Kriteria Usulan
     kriteria_col_nav = None
     if 'Kriteria Usulan' in filtered_df.columns:
@@ -759,15 +1531,12 @@ else:
     if nav_filter == "Anomali":
         if kriteria_col_nav:
             filtered_df = filtered_df[filtered_df[kriteria_col_nav].astype(str).str.contains('Anomali', case=False, na=False)]
-            st.info(f"Menampilkan data kategori: **Anomali**")
     elif nav_filter == "Obsolete":
         if kriteria_col_nav:
             filtered_df = filtered_df[filtered_df[kriteria_col_nav].astype(str).str.contains('Obsolete|Peremajaan|Obsolate', case=False, na=False, regex=True)]
-            st.info(f"Menampilkan data kategori: **Obsolete/Peremajaan**")
     elif nav_filter == "Uprating":
         if kriteria_col_nav:
             filtered_df = filtered_df[filtered_df[kriteria_col_nav].astype(str).str.contains('Uprating', case=False, na=False)]
-            st.info(f"Menampilkan data kategori: **Uprating**")
     # ------------------------------------------------------------------------
 
     # Calculate Categories A, B, C, D (Recalculate based on current filtered view)
@@ -830,47 +1599,83 @@ else:
         with kp1: st.markdown(metric_html("Jumlah P1", p1_count, "Prioritas Tinggi (< 1 Thn)", "warning"), unsafe_allow_html=True)
     # -------------------------------------------------------------------------------
 
-    # Visualization - Bar Chart for Categories A, B, C, D
-    # Light Layout for Plotly
-    light_layout = dict(
-        paper_bgcolor='rgba(255,255,255,0)', 
-        plot_bgcolor='rgba(255,255,255,0)', 
-        font=dict(color='#64748B'), 
-        xaxis=dict(showgrid=True, gridcolor='#F1F5F9'), 
-        yaxis=dict(showgrid=True, gridcolor='#F1F5F9'),
-        margin=dict(l=20, r=20, t=30, b=20)
-    )
+    # --- Peta Lokasi MTU & Bar Chart - Side by Side ---
+    st.markdown('<div class="chart-title" style="margin-top: 30px;">Visualisasi Data</div>', unsafe_allow_html=True)
+    
+    # Create 2 columns for map and bar chart
+    col_map, col_chart = st.columns([1, 1], gap="medium")
+    
+    # LEFT COLUMN: Peta Lokasi MTU
+    with col_map:
+        st.markdown('<div class="chart-box">', unsafe_allow_html=True)
+        st.markdown('<div class="chart-title">Peta Lokasi Gardu Induk</div>', unsafe_allow_html=True)
+        
+        # Check if coordinate columns exist
+        has_coordinates = False
+        for lat_col in ['Latitude', 'Lat', 'latitude', 'lat', 'LATITUDE']:
+            for lon_col in ['Longitude', 'Lon', 'Long', 'longitude', 'lon', 'LONGITUDE']:
+                if lat_col in filtered_df.columns and lon_col in filtered_df.columns:
+                    has_coordinates = True
+                    break
+            if has_coordinates:
+                break
+        
+        if has_coordinates and not filtered_df.empty:
+            # Create and display map with smaller size
+            mtu_map = create_mtu_map(filtered_df)
+            folium_static(mtu_map, width=550, height=400)
+            
+            # Add legend
+            st.caption("🟢 Baik (AHI 1-2) | 🟡 Cukup (AHI 3) | 🟠 Buruk (AHI 4) | 🔴 Sangat Buruk (AHI 5+)")
+        else:
+            st.info("📍 Data koordinat tidak tersedia.")
+        
+        st.markdown('</div>', unsafe_allow_html=True)
+    
+    # RIGHT COLUMN: Bar Chart
+    with col_chart:
+        # Visualization - Bar Chart for Categories A, B, C, D
+        # Light Layout for Plotly
+        light_layout = dict(
+            paper_bgcolor='rgba(255,255,255,0)', 
+            plot_bgcolor='rgba(255,255,255,0)', 
+            font=dict(color='#64748B'), 
+            xaxis=dict(showgrid=True, gridcolor='#F1F5F9'), 
+            yaxis=dict(showgrid=True, gridcolor='#F1F5F9'),
+            margin=dict(l=20, r=20, t=30, b=20)
+        )
 
-    st.markdown('<div class="chart-box">', unsafe_allow_html=True)
-    st.markdown('<div class="chart-title">Kategori Usulan (A, B, C, D)</div>', unsafe_allow_html=True)
-    
-    # Create bar chart data
-    category_data = pd.DataFrame({
-        'Kategori': ['A', 'B', 'C', 'D'],
-        'Jumlah': [A, B, C, D],
-        'Label': ['Jumlah Usulan', 'Anomali', 'Obsolete', 'Uprating']
-    })
-    
-    fig_cat = px.bar(
-        category_data, 
-        x='Kategori', 
-        y='Jumlah',
-        text='Jumlah',
-        labels={'Kategori': 'Kategori', 'Jumlah': 'Jumlah Usulan'},
-        color='Kategori',
-        color_discrete_map={'A': '#0284C7', 'B': '#EF4444', 'C': '#F59E0B', 'D': '#22C55E'}
-    )
-    fig_cat.update_traces(textposition='outside')
-    fig_cat.update_traces(textposition='outside')
-    fig_cat.update_layout(**light_layout)
-    fig_cat.update_layout(
-        height=400,
-        showlegend=False,
-        xaxis_title="Kategori",
-        yaxis_title="Jumlah Usulan"
-    )
-    st.plotly_chart(fig_cat, use_container_width=True, config={'displayModeBar':False})
-    st.markdown('</div>', unsafe_allow_html=True)
+        st.markdown('<div class="chart-box">', unsafe_allow_html=True)
+        st.markdown('<div class="chart-title">Kategori Usulan (A, B, C, D)</div>', unsafe_allow_html=True)
+        
+        # Create bar chart data
+        category_data = pd.DataFrame({
+            'Kategori': ['A', 'B', 'C', 'D'],
+            'Jumlah': [A, B, C, D],
+            'Label': ['Jumlah Usulan', 'Anomali', 'Obsolete', 'Uprating']
+        })
+        
+        fig_cat = px.bar(
+            category_data, 
+            x='Kategori', 
+            y='Jumlah',
+            text='Jumlah',
+            labels={'Kategori': 'Kategori', 'Jumlah': 'Jumlah Usulan'},
+            color='Kategori',
+            color_discrete_map={'A': '#0284C7', 'B': '#EF4444', 'C': '#F59E0B', 'D': '#22C55E'}
+        )
+        fig_cat.update_traces(textposition='outside')
+        fig_cat.update_traces(textposition='outside')
+        fig_cat.update_layout(**light_layout)
+        fig_cat.update_layout(
+            height=400,
+            showlegend=False,
+            xaxis_title="Kategori",
+            yaxis_title="Jumlah Usulan"
+        )
+        st.plotly_chart(fig_cat, use_container_width=True, config={'displayModeBar':False})
+        st.markdown('</div>', unsafe_allow_html=True)
+    # -------------------------------------------------------------------------------
 
     # Table Summary per UPT
     st.markdown('<div class="chart-box">', unsafe_allow_html=True)
