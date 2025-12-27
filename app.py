@@ -39,8 +39,6 @@ if 'authenticated' not in st.session_state:
     st.session_state.authenticated = False
 if 'current_user' not in st.session_state:
     st.session_state.current_user = None
-if 'registered_users' not in st.session_state:
-    st.session_state.registered_users = USER_CREDENTIALS.copy()
 
 def hash_password(password):
     """Hash password using SHA-256"""
@@ -225,7 +223,8 @@ def login_page():
         if st.button("Masuk", type="primary", use_container_width=True):
             if email and password:
                 hashed_pw = hash_password(password)
-                if email in st.session_state.registered_users and st.session_state.registered_users[email] == hashed_pw:
+                # Check directly against USER_CREDENTIALS source of truth
+                if email in USER_CREDENTIALS and USER_CREDENTIALS[email] == hashed_pw:
                     # -- LOGIN SUCCESS ANIMATION --
                     msg = st.empty()
                     msg.success(f"Login berhasil! Selamat datang, {email.split('@')[0]}!")
