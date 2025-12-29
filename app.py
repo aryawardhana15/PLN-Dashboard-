@@ -1507,8 +1507,8 @@ else:
                     <img src="{slash_img_src}" class="slash-img">
                 </div>
                 <div class="logo-area">
-                    <img src="{danantara_logo}" class="logo-img" title="Danantara Logo" style="height: 65px;">
-                    <img src="{pln_logo}" class="logo-img" title="PLN Logo" style="height: 55px;">
+                    <img src="{danantara_logo}" class="logo-img" title="Danantara Logo" style="height: 75px;">
+                    <img src="{pln_logo}" class="logo-img" title="PLN Logo" style="height: 65px;">
                 </div>
             </div>
         </div>
