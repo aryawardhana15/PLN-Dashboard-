@@ -12,6 +12,7 @@ import streamlit.components.v1 as components
 import folium
 from streamlit_folium import folium_static
 import hashlib
+import math
 
 # ============================================
 # USER AUTHENTICATION SYSTEM
@@ -696,17 +697,58 @@ st.markdown("""
 
 # --- Data Loading ---
 @st.cache_data(ttl=60)
-def load_data():
+@st.cache_data(ttl=60)
+def load_data(gid="815928826"):
     # LINK SPREADSHEET (Live Fetch):
-    csv_url = "https://docs.google.com/spreadsheets/d/1WM4zHhysstk2LXlpRM3bgyJ800O47EyCYn5N5jvYXB4/export?format=csv&gid=815928826"
+    csv_url = f"https://docs.google.com/spreadsheets/d/1dzUXzW7xo9cmRu5NWtJ_xv9kbILQ3osGIVBUOzH6pBA/export?format=csv&gid={gid}"
     try:
-        df = pd.read_csv(csv_url, header=2)
-        df = df.dropna(subset=['UPT'])
+        # Read raw first to find header
+        df_raw = pd.read_csv(csv_url, header=None)
+        
+        # Find header row
+        header_row_idx = -1
+        for i in range(min(15, len(df_raw))):
+            row_values = df_raw.iloc[i].astype(str).tolist()
+            # More robust header detection
+            if 'UPT' in row_values or 'Gardu Induk' in row_values:
+                header_row_idx = i
+                break
+        
+        if header_row_idx != -1:
+            # Set header
+            df = pd.read_csv(csv_url, header=header_row_idx)
+        else:
+            # Fallback
+            df = pd.read_csv(csv_url, header=0)
+
+        # Basic filtering for valid rows
+        if 'UPT' in df.columns:
+            df = df.dropna(subset=['UPT'])
+            
         # Clean column names - remove extra spaces
         df.columns = df.columns.str.strip()
+        
+        # Normalize vital column names (Safer approach)
+        # Only rename if the target column doesn't exist to avoid duplicates
+        upper_cols = [c.upper() for c in df.columns]
+        
+        if 'AHI' not in df.columns:
+            for col in df.columns:
+                if 'AHI' in col.upper() or 'HEALTH INDEX' in col.upper():
+                    df.rename(columns={col: 'AHI'}, inplace=True)
+                    break # Stop after first match
+                    
+        if 'Tahun Buat' not in df.columns:
+            for col in df.columns:
+                # Strict check to avoid renaming wrong columns
+                if col.upper() == 'TAHUN BUAT' or col.upper() == 'THN BUAT': 
+                    df.rename(columns={col: 'Tahun Buat'}, inplace=True)
+                    break
+                
         return df
     except Exception as e:
-        st.error(f"Error loading main data: {e}")
+        # Don't show error immediately to avoid spamming UI if one load fails
+        # st.error(f"Error loading data: {e}")
         return pd.DataFrame()
 
 @st.cache_data(ttl=60)
@@ -761,16 +803,84 @@ def merge_with_coordinates(df_main, df_tier):
     
     return df_main
 
-# Load data with spinner animation
-with st.spinner("Sedang menghubungkan ke server..."):
-    df = load_data()
+# --- Custom CSS/JS Loading Animation ---
+# Create a placeholder for the loader
+loader_placeholder = st.empty()
+
+# Render animated CSS loader
+loader_placeholder.markdown("""
+<style>
+    .loader-container {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: 100vh;
+        background-color: #F8FAFC;
+        z-index: 999999;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        font-family: 'Plus Jakarta Sans', sans-serif;
+    }
     
-    # Load tier data with coordinates
+    .spinner-box {
+        width: 60px;
+        height: 60px;
+        border: 5px solid #E2E8F0;
+        border-top: 5px solid #169BAE;
+        border-radius: 50%;
+        animation: spin 1s linear infinite;
+        margin-bottom: 20px;
+        box-shadow: 0 0 15px rgba(22, 155, 174, 0.2);
+    }
+    
+    @keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+    }
+    
+    .loader-text {
+        font-size: 1.2rem;
+        font-weight: 600;
+        color: #0F172A;
+        letter-spacing: 0.5px;
+        animation: pulse 1.5s ease-in-out infinite;
+    }
+    
+    .loader-subtext {
+        font-size: 0.9rem;
+        color: #64748B;
+        margin-top: 5px;
+    }
+    
+    @keyframes pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.5; }
+    }
+</style>
+<div class="loader-container">
+    <div class="spinner-box"></div>
+    <div class="loader-text">Memuat Data Dashboard MTU</div>
+    <div class="loader-subtext">Mohon tunggu sebentar...</div>
+</div>
+""", unsafe_allow_html=True)
+
+try:
+    # Heavy Data Loading Tasks
+    df = load_data()
     df_tier = load_tier_data()
     
-    # Merge main data with coordinates
     if not df.empty and not df_tier.empty:
         df = merge_with_coordinates(df, df_tier)
+        
+    # Simulate a tiny delay to ensure animation sees "finish" if load is instant (optional)
+    # time.sleep(0.5) 
+    
+finally:
+    # Clear the loader once done
+    loader_placeholder.empty()
 
 # --- Helpers ---
 def clean_year(val):
@@ -1364,6 +1474,417 @@ with st.sidebar:
         st.cache_data.clear()
         st.rerun()
 
+
+
+# --- Floating Chat Interface ---
+if "show_chat" not in st.session_state:
+    st.session_state.show_chat = False
+
+if "chat_history" not in st.session_state:
+    st.session_state.chat_history = []
+if "waiting_for_ai" not in st.session_state:
+    st.session_state.waiting_for_ai = False
+
+# CSS for Floating Chat
+st.markdown("""
+<style>
+    /* Floating Button */
+    .floating-chat-btn-container {
+        position: fixed;
+        bottom: 30px;
+        right: 30px;
+        z-index: 99999;
+    }
+    
+    /* Chat Window Container */
+    .floating-chat-window {
+        position: fixed;
+        bottom: 90px;
+        right: 30px;
+        width: 350px;
+        height: 500px;
+        background-color: #ffffff;
+        border-radius: 16px;
+        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.15), 0 2px 4px rgba(0, 0, 0, 0.1);
+        z-index: 99998;
+        display: flex;
+        flex-direction: column;
+        border: 1px solid #e1e4e8;
+        overflow: hidden;
+        font-family: 'Plus Jakarta Sans', sans-serif;
+    }
+    
+    /* Header */
+    .chat-header {
+        background: linear-gradient(135deg, #0284C7 0%, #0369a1 100%);
+        padding: 16px;
+        color: white;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid rgba(255,255,255,0.1);
+    }
+    
+    /* Chat Area */
+    .chat-body {
+        flex: 1;
+        padding: 16px;
+        overflow-y: auto;
+        background-color: #f8f9fa;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+    }
+    
+    /* Input Area */
+    .chat-footer {
+        padding: 12px;
+        background-color: white;
+        border-top: 1px solid #e1e4e8;
+    }
+    
+    /* Message Bubbles */
+    .chat-bubble-user {
+        background-color: #0284C7;
+        color: white;
+        padding: 10px 14px;
+        border-radius: 12px 12px 2px 12px;
+        align-self: flex-end;
+        max-width: 85%;
+        font-size: 0.9rem;
+        line-height: 1.5;
+        box-shadow: 0 1px 2px rgba(0,0,0,0.1);
+    }
+    
+    .chat-bubble-ai {
+        background-color: white;
+        color: #1f2937;
+        padding: 10px 14px;
+        border-radius: 12px 12px 12px 2px;
+        align-self: flex-start;
+        max-width: 90%;
+        font-size: 0.9rem;
+        line-height: 1.5;
+        border: 1px solid #e5e7eb;
+        box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    }
+    
+    /* Hide Streamlit elements inside container if possible */
+    div[data-testid="stVerticalBlock"] > div.element-container {
+        width: 100%;
+    }
+    
+    /* Ensure the button container is visible */
+    div[data-testid="stVerticalBlock"] > div:has(div.floating-chat-btn-container) {
+        position: fixed;
+        bottom: 30px;
+        right: 30px;
+        z-index: 100002;
+        width: auto !important;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# 1. The Floating Button logic
+# Since we can't easily style a standard st.button to float exactly without wrapper quirks, 
+# we use a workaround: A standard button that we position via CSS is hard. 
+# Instead, we put it in the sidebar (hidden) and use JS triggers OR 
+# we rely on 'st.button' normally but it might be in the flow.
+# BETTER: Use a col in the main flow that is empty? No.
+# WE WILL USE A BOTTOM CONTAINER workaround.
+
+# Actually, let's keep it simple: Render the button at the very bottom of the script, 
+# but wrap it in a div that CSS moves to fixed position.
+
+with st.container():
+    st.markdown('<div class="floating-chat-btn-container">', unsafe_allow_html=True)
+    
+    # Toggle Logic
+    # Unicode bubble: 💬
+    btn_label = "✖️" if st.session_state.show_chat else "💬"
+    # btn_type = "secondary" if st.session_state.show_chat else "primary"
+    # Use primary for both to keep it visible/bold
+    
+    if st.button(btn_label, key="float_chat_toggle", type="primary", use_container_width=False):
+        st.session_state.show_chat = not st.session_state.show_chat
+        st.rerun()
+        
+    st.markdown('</div>', unsafe_allow_html=True)
+
+# 2. The Chat Window Overlay
+if st.session_state.show_chat:
+    # We define a container for the window content
+    # Note: Streamlit widgets (inputs) inside here need to be careful.
+    
+    # We construct the HTML for the history to "Wow" the user with custom CSS bubbles
+    history_html = ""
+    if not st.session_state.chat_history:
+        history_html += """<div class="chat-bubble-ai">
+👋 Halo! Saya AI Assistant Dashboard MTU.<br>
+Saya bisa bantu menganalisa data anomali, prioritas, atau statistik.<br>
+Tanya saja: "Ada berapa gardu yang risk tinggi?"
+</div>"""
+    
+    for msg in st.session_state.chat_history:
+        if msg["role"] == "user":
+            history_html += f'<div class="chat-bubble-user">{msg["content"]}</div>'
+        else:
+            # Basic markdown to html conversion (simple)
+            content = msg["content"].replace("\n", "<br>").replace("**", "<b>").replace("*", "<i>")
+            history_html += f'<div class="chat-bubble-ai">{content}</div>'
+
+    # If waiting for AI, show typing indicator
+    if st.session_state.waiting_for_ai:
+        history_html += """
+        <div class="chat-bubble-ai typing-indicator">
+            <span></span><span></span><span></span>
+        </div>
+        """
+
+
+    # Render the Window Frame using components.html to isolate CSS/HTML preventing markdown leakage
+    
+    # Needs to include the styles again inside the component since it's an iframe
+    chat_styles = """
+    <style>
+        .floating-chat-window {
+            width: 100%;
+            height: 100%;
+            background-color: #ffffff;
+            opacity: 1;
+            z-index: 999999;
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            color: #1f2937;
+        }
+        
+        .chat-header {
+            background: linear-gradient(135deg, #0284C7 0%, #0369a1 100%);
+            padding: 16px;
+            color: white;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+        
+        .chat-body {
+            flex: 1;
+            padding: 16px;
+            padding-bottom: 150px; /* EXTRA Space for the input form */
+            overflow-y: auto;
+            background-color: #f8f9fa;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        
+        .chat-bubble-user {
+            background-color: #0284C7;
+            color: white;
+            padding: 10px 14px;
+            border-radius: 12px 12px 2px 12px;
+            align-self: flex-end;
+            max-width: 85%;
+            font-size: 0.9rem;
+            line-height: 1.5;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.1);
+        }
+    
+        .chat-bubble-ai {
+            background-color: #ffffff;
+            color: #1f2937;
+            padding: 10px 14px;
+            border-radius: 12px 12px 12px 2px;
+            align-self: flex-start;
+            max-width: 90%;
+            font-size: 0.9rem;
+            line-height: 1.5;
+            border: 1px solid #e5e7eb;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+        }
+
+        /* Typing Indicator */
+        .typing-indicator span {
+            display: inline-block;
+            width: 6px;
+            height: 6px;
+            background-color: #94a3b8;
+            border-radius: 50%;
+            animation: typing 1s infinite ease-in-out;
+            margin: 0 2px;
+        }
+        
+        .typing-indicator span:nth-child(1) { animation-delay: 0s; }
+        .typing-indicator span:nth-child(2) { animation-delay: 0.2s; }
+        .typing-indicator span:nth-child(3) { animation-delay: 0.4s; }
+        
+        @keyframes typing {
+            0% { transform: translateY(0); opacity: 0.6; }
+            50% { transform: translateY(-4px); opacity: 1; }
+            100% { transform: translateY(0); opacity: 0.6; }
+        }
+    </style>
+    """
+    
+    chat_window_html = f"""
+<div class="floating-chat-window">
+    <div class="chat-header">
+        <span>🤖 PLN AI Assistant (Beta)</span>
+    </div>
+    <div class="chat-body" id="chat-body-scroll">
+        {history_html}
+        <div style="height: 100px; width: 100%; flex-shrink: 0;"></div>
+    </div>
+    <!-- Footer area handled by Streamlit -->
+</div>
+"""
+    st.markdown(chat_window_html, unsafe_allow_html=True)
+    
+    # Now we need the Input form. 
+    # To place it "inside" the floating window visually, we need to use CSS to move this specific form/container 
+    # into the .floating-chat-window area.
+    # This is TRICKY. 
+    
+    # Easier alternative: Just render the chat interaction in the sidebar if clicked? No user refused that.
+    
+    # Strategy: 
+    # Use a Dialog (st.experimental_dialog) if available, it centers though.
+    # Let's try `st.chat_input` but realize it might stick to main bottom.
+    
+    # Let's try `st.text_input` in a container that we hack-move with CSS.
+    
+    with st.container():
+        st.markdown("""
+        <style>
+            /* Target the specific container for input */
+            div[data-testid="stVerticalBlock"] > div:has(div.floating-input-marker) {
+                position: fixed;
+                bottom: 90px;
+                right: 30px;
+                width: 350px;
+                z-index: 100000;
+                background-color: #ffffff !important;
+                border-radius: 0 0 16px 16px; 
+                border-top: 1px solid #e1e4e8;
+                padding-bottom: 10px;
+            }
+            .stTextInput input {
+                background-color: #ffffff !important;
+            }
+        </style>
+        <div class="floating-input-marker"></div>
+        """, unsafe_allow_html=True)
+        
+        # Input Form
+        with st.form(key="chat_form", clear_on_submit=True):
+            user_input = st.text_input("Ketik pesan...", placeholder="Tanya tentang data...", key="float_input", label_visibility="collapsed")
+            cols_btn = st.columns([4,1])
+            with cols_btn[1]:
+                sent = st.form_submit_button("➤")
+        
+        if sent and user_input:
+            # 1. Append User Message
+            st.session_state.chat_history.append({"role": "user", "content": user_input})
+            # 2. Set Waiting Flag
+            st.session_state.waiting_for_ai = True
+            # 3. Rerun to Render Typing Indicator
+            st.rerun()
+
+    # --- AI Processing Logic (Run ONLY if waiting) ---
+    if st.session_state.waiting_for_ai:
+        # Call Groq
+        # SECURE HANDLING: Get API Key from Secrets or Env Var
+        # Do NOT hardcode keys in public repos
+        api_key = None
+        try:
+            api_key = st.secrets.get("GROQ_API_KEY")
+        except:
+            api_key = os.environ.get("GROQ_API_KEY")
+            
+        # Fallback for local testing if secrets not set up (Empty string to prevent error but wont work)
+        if not api_key:
+             # Try nested generic access for local toml
+             try:
+                 api_key = st.secrets["general"]["GROQ_API_KEY"]
+             except:
+                 pass
+        
+        try:
+            if api_key:
+                client = Groq(api_key=api_key)
+                
+                # Context Calculation
+                if 'filtered_df' in locals() and not filtered_df.empty:
+                    calc_A = len(filtered_df)
+                    calc_B = len(filtered_df[filtered_df['Kriteria Usulan'].str.contains('Anomali', case=False, na=False)]) if 'Kriteria Usulan' in filtered_df.columns else 0
+                    calc_C = len(filtered_df[filtered_df['Kriteria Usulan'].str.contains('Obsolete|Peremajaan', case=False, na=False)]) if 'Kriteria Usulan' in filtered_df.columns else 0
+                    calc_D = len(filtered_df[filtered_df['Kriteria Usulan'].str.contains('Uprating', case=False, na=False)]) if 'Kriteria Usulan' in filtered_df.columns else 0
+                else:
+                    calc_A = calc_B = calc_C = calc_D = 0
+
+                ctx_A, ctx_B, ctx_C, ctx_D = calc_A, calc_B, calc_C, calc_D
+                p0_info = len(filtered_df[filtered_df['Prioritas_Finale'] == 'P0']) if 'filtered_df' in locals() and 'Prioritas_Finale' in filtered_df.columns else 0
+                p1_info = len(filtered_df[filtered_df['Prioritas_Finale'] == 'P1']) if 'filtered_df' in locals() and 'Prioritas_Finale' in filtered_df.columns else 0
+                
+                # Prepare detailed data for context (Limit to avoid token overflow, e.g., top 100 rows)
+                data_detail_str = ""
+                if 'filtered_df' in locals() and not filtered_df.empty:
+                    # Select essential columns to keep text size manageable
+                    cols_to_include = ['UPT', 'Gardu Induk', 'Bay', 'Merk', 'Tipe', 'No Seri', 'Tahun Buat', 'Kriteria Usulan', 'Prioritas_Finale']
+                    # Filter only existing columns
+                    existing_cols = [c for c in cols_to_include if c in filtered_df.columns]
+                    
+                    if existing_cols:
+                        df_subset = filtered_df[existing_cols].head(100) # Limit to 100 items for context
+                        data_detail_str = df_subset.to_csv(index=False, sep=';')
+                
+                context = f"""
+                Data Dashboard MTU PLN Terkini:
+                - Total Usulan Terfilter: {ctx_A} item
+                - Kategori A (Jumlah Total): {ctx_A}
+                - Kategori B (Anomali): {ctx_B}
+                - Kategori C (Obsolete/Peremajaan): {ctx_C}
+                - Kategori D (Uprating): {ctx_D}
+                - Prioritas P0 (Segera/Kritis): {p0_info}
+                - Prioritas P1 (Mendesak <1thn): {p1_info}
+                
+                Detail Data Usulan (Sampel max 100 data teratas):
+                {data_detail_str}
+                
+                User sedang melihat data ini. Jawablah pertanyaan user seputar data ini.
+                Jika user bertanya hal umum, jawab seperti ChatGPT biasa namun tetap dengan persona Profesional PLN.
+                """
+                
+                # IMPORTANT: Re-sanitize history here to be sure
+                # The issue before was potentially Context Variable Scope.
+                # We are safe here because we reconstructed 'context' right above.
+                
+                msgs = [
+                    {"role": "system", "content": f"Anda adalah AI Assistant Ahli Manajemen Aset PLN. {context}"},
+                    *st.session_state.chat_history
+                ]
+                
+                chat_completion = client.chat.completions.create(
+                    messages=msgs,
+                    model="llama-3.3-70b-versatile",
+                )
+                reply = chat_completion.choices[0].message.content
+                st.session_state.chat_history.append({"role": "assistant", "content": reply})
+            else:
+                st.session_state.chat_history.append({"role": "assistant", "content": "⚠️ API Key Groq belum disetting di Environment Variable."})
+        except Exception as e:
+            st.session_state.chat_history.append({"role": "assistant", "content": f"Error: {str(e)}"})
+            
+        # 4. Turn off waiting and rerun to show result
+        st.session_state.waiting_for_ai = False
+        st.rerun()
+
 # --- Main Content ---
 
 if filtered_df.empty:
@@ -1741,12 +2262,19 @@ else:
                     
                 filtered_df['Umur_Num'] = filtered_df.apply(get_age_num, axis=1)
                 
+                # Sanitize AHI for plotting (must be numeric for size)
+                filtered_df['AHI_Num'] = pd.to_numeric(filtered_df['AHI'], errors='coerce')
+                filtered_df['AHI_Num'] = filtered_df['AHI_Num'].fillna(1.0) # Default size if NaN
+                
+                # Ensure Umur_Num is also clean
+                filtered_df = filtered_df.dropna(subset=['Umur_Num'])
+
                 fig_scat = px.scatter(
                     filtered_df, 
                     x="Umur_Num", 
                     y="AHI", 
                     color="Merk",
-                    size="AHI",
+                    size="AHI_Num", # Use sanitized numeric column
                     hover_data=['UPT', 'Merk', 'Tahun Buat'],
                     color_discrete_sequence=px.colors.qualitative.Bold
                 )
@@ -1769,40 +2297,78 @@ else:
             st.markdown('<div class="chart-title">Risk Matrix (AHI vs Resiko)</div>', unsafe_allow_html=True)
             
             if 'Resiko_Auto' in filtered_df.columns and 'AHI' in filtered_df.columns:
-                risk_matrix = filtered_df.groupby(['Resiko_Auto', 'AHI']).size().reset_index(name='Count')
+                # Prepare data specifically for heatmap
+                heat_df = filtered_df[['Resiko_Auto', 'AHI']].copy()
+                heat_df['Resiko_Auto'] = heat_df['Resiko_Auto'].astype(str)
+                # Ensure AHI is treated as category or numeric bin for heatmap
+                heat_df['AHI'] = pd.to_numeric(heat_df['AHI'], errors='coerce').fillna(0).astype(int)
                 
-                fig_heat = px.density_heatmap(
-                    risk_matrix, 
-                    x="AHI", 
-                    y="Resiko_Auto", 
-                    z="Count", 
-                    color_continuous_scale="Reds",
-                    text_auto=True
-                )
+                risk_matrix = heat_df.groupby(['Resiko_Auto', 'AHI']).size().reset_index(name='Count')
                 
-                fig_heat = px.density_heatmap(
-                    risk_matrix, 
-                    x="AHI", 
-                    y="Resiko_Auto", 
-                    z="Count", 
-                    color_continuous_scale="Reds",
-                    text_auto=True
-                )
-                
-                fig_heat.update_layout(**light_layout)
-                fig_heat.update_layout(
-                    xaxis_title="Health Index (AHI)",
-                    yaxis_title="Tingkat Resiko (Auto)",
-                    height=400
-                )
-                st.plotly_chart(fig_heat, use_container_width=True, config={'displayModeBar':False})
+                if not risk_matrix.empty:
+                    fig_heat = px.density_heatmap(
+                        risk_matrix, 
+                        x="AHI", 
+                        y="Resiko_Auto", 
+                        z="Count", 
+                        color_continuous_scale="Reds",
+                        text_auto=True
+                    )
+                    
+                    fig_heat.update_layout(**light_layout)
+                    fig_heat.update_layout(
+                        xaxis_title="Health Index (AHI)",
+                        yaxis_title="Tingkat Resiko (Auto)",
+                        height=400
+                    )
+                    st.plotly_chart(fig_heat, use_container_width=True, config={'displayModeBar':False})
+                else:
+                    st.info("Data tidak cukup untuk Matrix.")
             else:
                 st.info("Data Resiko_Auto / AHI tidak lengkap.")
             st.markdown('</div>', unsafe_allow_html=True)
 
     # Detail Data Table
     st.markdown('<div class="chart-box">', unsafe_allow_html=True)
-    st.markdown('<div class="chart-title">Detail Data Usulan</div>', unsafe_allow_html=True)
+    
+    # Header area for Table with Selectbox
+    col_tbl_title, col_tbl_sel = st.columns([2, 1])
+    with col_tbl_title:
+        st.markdown('<div class="chart-title">Detail Data Usulan</div>', unsafe_allow_html=True)
+    
+    with col_tbl_sel:
+        sheet_options = {
+            "Default (Data Dashboard)": "815928826", # PMS
+            "PMS": "815928826",
+            "PMT": "999899224",
+            "CVT/PT": "2081230629",
+            "CT": "923569848",
+            "LA": "1259916228",
+            "TRAFO": "1983361484",
+            "NGR": "1814751962",
+            "KAPASITOR": "972866794",
+            "REAKTOR": "1257339115"
+        }
+        selected_sheet = st.selectbox("Pilih Jenis Data (Sheet):", list(sheet_options.keys()), key="sheet_selector", label_visibility="collapsed")
+    
+    # Determine which dataframe to use for table
+    table_source_df = filtered_df # Default to filtered main data
+    
+    if selected_sheet != "Default (Data Dashboard)":
+        target_gid = sheet_options[selected_sheet]
+        # Load specific sheet data
+        with st.spinner(f"Memuat data {selected_sheet}..."):
+            table_source_df = load_data(gid=target_gid)
+            st.toast(f"Menampilkan data: {selected_sheet} ({len(table_source_df)} baris)")
+    
+    # Now use table_source_df instead of filtered_df for the TABLE display logic below
+    filtered_df_backup = filtered_df # Keep reference to main filtered_df
+    filtered_df = table_source_df # Temporarily swap for table logic (or rename variable below)
+    
+    # RE-ASSIGN filtered_df variable for the scope of TABLE rendering nicely
+    # Note: Ideally we should refactor 'filtered_df' to 'display_df' in the table block, 
+    # but 'filtered_df' is used in many places below. 
+    # Swapping it here affects only the code below in this run.
     
     # 1. Prepare Columns to Show
     # Define a logical order for known spreadsheet columns
@@ -1818,16 +2384,13 @@ else:
     
     # Add columns from desired_order if they exist in filtered_df
     # 1. Prepare Columns to Show
-    # Request: "ambil datanya sampai kolom AB saja"
-    # Column AB is the 28th column (0-indexed 0 to 27)
+    # Request: "ambil datanya sampai kolom AB saja" -> REVISED: "ambil dstya data dri halaman lainnya bukan hanya pms"
+    # User wants ALL columns now.
     
-    # Get strict list of original columns up to index 28
-    original_cols = list(df.columns)
-    limit_index = 28 # A-Z is 26, AA=27, AB=28
+    # Get all available columns from the CURRENT table source
+    target_cols = list(filtered_df.columns)
     
-    target_cols = original_cols[:limit_index]
-    
-    # Filter to ensure they exist in filtered_df (they should)
+    # Filter to ensure they exist (redundant but safe)
     display_cols = [col for col in target_cols if col in filtered_df.columns]
     
     # Create a copy for table display to apply local filters
@@ -1875,9 +2438,62 @@ else:
     if not table_df.empty:
         table_df = table_df[filter_mask]
 
-    # 3. Display Table
+    # 3. Display Table with Pagination
+    # 3. Display Table with Pagination
     if not table_df.empty:
-        st.dataframe(table_df, use_container_width=True, hide_index=True)
+        # Reset index for clean display (Numbering column)
+        # Check if 'No' already exists to avoid error
+        if 'No' in table_df.columns:
+             table_df = table_df.drop(columns=['No'])
+             
+        table_df = table_df.reset_index(drop=True)
+        table_df.index += 1 # 1-based indexing for display
+        table_df.index.name = "No"
+        table_df = table_df.reset_index() # Move index to column for display
+
+        # Pagination Controls
+        col_pg1, col_pg2, col_pg3 = st.columns([1, 2, 1])
+        
+        with col_pg1:
+            rows_per_page = st.selectbox("Baris per halaman", [10, 20, 50, 100], index=1)
+            
+        if "table_page" not in st.session_state:
+            st.session_state.table_page = 0
+
+        total_rows = len(table_df)
+        total_pages = math.ceil(total_rows / rows_per_page)
+        
+        # Ensure page is within bounds
+        if st.session_state.table_page >= total_pages:
+            st.session_state.table_page = total_pages - 1
+        if st.session_state.table_page < 0:
+            st.session_state.table_page = 0
+            
+        start_idx = st.session_state.table_page * rows_per_page
+        end_idx = start_idx + rows_per_page
+        
+        # Slice Data
+        display_df = table_df.iloc[start_idx:end_idx]
+        
+        # Pagination Buttons
+        with col_pg2:
+             st.write("") # Spacer
+
+        with col_pg3:
+             # Navigation
+             c_prev, c_txt, c_next = st.columns([1, 2, 1])
+             with c_prev:
+                 if st.button("◀", key="btn_prev", disabled=st.session_state.table_page == 0):
+                     st.session_state.table_page -= 1
+                     st.rerun()
+             with c_next:
+                 if st.button("▶", key="btn_next", disabled=st.session_state.table_page >= total_pages - 1):
+                     st.session_state.table_page += 1
+                     st.rerun()
+             with c_txt:
+                 st.caption(f"Hal {st.session_state.table_page + 1} / {total_pages}")
+
+        st.dataframe(display_df, use_container_width=True, hide_index=True)
     else:
         st.info("Tidak ada data yang cocok dengan filter tabel.")
     
