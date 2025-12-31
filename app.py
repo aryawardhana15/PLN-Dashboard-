@@ -290,6 +290,7 @@ def reset_layout_style():
         /* Adjust sidebar content spacing */
         section[data-testid="stSidebar"] .block-container {
             padding-top: 2rem !important;
+            padding-bottom: 20rem !important; /* Force extra scroll space */
         }
     </style>
     """, unsafe_allow_html=True)
@@ -624,6 +625,84 @@ st.markdown("""
     ::-webkit-scrollbar-track { background: #F1F5F9; }
     ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 4px; }
     ::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+    
+    /* FIX FOR DROPDOWN / POPOVER Z-INDEX & DIRECTION ISSUES */
+    /* Ensure dropdowns appear above the fixed header */
+    div[data-baseweb="popover"] {
+        z-index: 200000 !important;
+    }
+    
+    /* Limit menu height to help it fit within the viewport and potentially prefer opening downwards */
+    /* Limit menu height to help it fit within the viewport and potentially prefer opening downwards */
+    ul[data-baseweb="menu"] {
+        max-height: 200px !important;
+    }
+    
+    /* --- NEW SIDEBAR STYLING --- */
+    /* Profile Card */
+    .sidebar-user-card {
+        background-color: #F8FAFC;
+        padding: 1.25rem;
+        border-radius: 12px;
+        border: 1px solid #E2E8F0;
+        margin-bottom: 2rem;
+        text-align: center;
+        box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    }
+    
+    .user-avatar {
+        width: 48px;
+        height: 48px;
+        background-color: #E0F2FE;
+        color: #0284C7;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.5rem;
+        margin: 0 auto 0.75rem auto;
+    }
+    
+    .user-name {
+        font-weight: 700;
+        color: #1E293B;
+        font-size: 0.95rem;
+        margin-bottom: 0.25rem;
+    }
+    
+    .user-role {
+        font-size: 0.75rem;
+        color: #64748B;
+        margin-bottom: 1rem;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+    }
+    
+    /* Sidebar Headers */
+    .sidebar-section-header {
+        font-size: 0.7rem;
+        text-transform: uppercase;
+        color: #94A3B8;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        margin-top: 2rem;
+        margin-bottom: 0.75rem;
+        padding-left: 0.25rem;
+    }
+    
+    .sidebar-divider {
+        height: 1px;
+        background-color: #F1F5F9;
+        margin: 1.5rem 0;
+        border: none;
+    }
+    
+    /* Adjust Streamlit Sidebar spacing */
+    section[data-testid="stSidebar"] .block-container {
+        padding-left: 1.5rem !important;
+        padding-right: 1.5rem !important;
+    }
 </style>
 
 <script>
@@ -696,21 +775,31 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # --- Data Loading ---
-@st.cache_data(ttl=60)
-@st.cache_data(ttl=60)
-def load_data(gid="815928826"):
-    # LINK SPREADSHEET (Live Fetch):
+import concurrent.futures
+
+# --- Data Loading ---
+def _fetch_data_raw(gid):
+    """Raw logic to fetch data without cache (helper for threading)"""
     csv_url = f"https://docs.google.com/spreadsheets/d/1dzUXzW7xo9cmRu5NWtJ_xv9kbILQ3osGIVBUOzH6pBA/export?format=csv&gid={gid}"
     try:
         # Read raw first to find header
         df_raw = pd.read_csv(csv_url, header=None)
         
-        # Find header row
+        # Find header row with robust detection
         header_row_idx = -1
-        for i in range(min(15, len(df_raw))):
-            row_values = df_raw.iloc[i].astype(str).tolist()
-            # More robust header detection
-            if 'UPT' in row_values or 'Gardu Induk' in row_values:
+        # Keywords to identify header row (case-insensitive partial match)
+        keywords = ['UPT', 'Gardu Induk', 'Bay', 'Merk', 'Tipe', 'No Seri', 'Tahun Buat', 'Thn Buat', 'Lokasi', 'GI', 'Ultg']
+        
+        for i in range(min(25, len(df_raw))): # Scan first 25 rows
+            row_values = [str(x).lower() for x in df_raw.iloc[i].tolist()]
+            # Count matches
+            matches = 0
+            for k in keywords:
+                if any(k.lower() in val for val in row_values):
+                    matches += 1
+            
+            # If we find at least 2 keywords, assume this is header
+            if matches >= 2:
                 header_row_idx = i
                 break
         
@@ -721,12 +810,26 @@ def load_data(gid="815928826"):
             # Fallback
             df = pd.read_csv(csv_url, header=0)
 
-        # Basic filtering for valid rows
+        # Remove completely empty rows
+        df.dropna(how='all', inplace=True)
+
+        # Filter based on FIRST COLUMN as requested (Use Column 1 as patokan)
+        if not df.empty:
+            first_col = df.columns[0]
+            # Drop rows where the first column is empty/NaN
+            df.dropna(subset=[first_col], inplace=True)
+
+        # Preserve rows with missing UPT/Gardu Induk by filling them instead of dropping
         if 'UPT' in df.columns:
-            df = df.dropna(subset=['UPT'])
+            df['UPT'] = df['UPT'].fillna('Unknown')
+            # Convert to string to ensure consistent type
+            df['UPT'] = df['UPT'].astype(str)
+            
+        if 'Gardu Induk' in df.columns:
+            df['Gardu Induk'] = df['Gardu Induk'].fillna('Unknown')
             
         # Clean column names - remove extra spaces
-        df.columns = df.columns.str.strip()
+        df.columns = df.columns.astype(str).str.strip()
         
         # Normalize vital column names (Safer approach)
         # Only rename if the target column doesn't exist to avoid duplicates
@@ -741,15 +844,49 @@ def load_data(gid="815928826"):
         if 'Tahun Buat' not in df.columns:
             for col in df.columns:
                 # Strict check to avoid renaming wrong columns
-                if col.upper() == 'TAHUN BUAT' or col.upper() == 'THN BUAT': 
+                c_upper = col.upper()
+                if c_upper in ['TAHUN BUAT', 'THN BUAT', 'THN. BUAT', 'TAHUN PEMBUATAN', 'YEAR']: 
                     df.rename(columns={col: 'Tahun Buat'}, inplace=True)
                     break
                 
         return df
     except Exception as e:
-        # Don't show error immediately to avoid spamming UI if one load fails
-        # st.error(f"Error loading data: {e}")
         return pd.DataFrame()
+
+@st.cache_data(ttl=60)
+def load_data(gid="815928826"):
+    """Cached wrapper for single sheet"""
+    return _fetch_data_raw(gid)
+
+@st.cache_data(ttl=300) # Longer cache for the heavy total load
+def load_all_sheets(sheet_map):
+    """Fetch all sheets sequentially (safer for Google Sheets rate limits)"""
+    all_dfs = []
+    
+    # Create a progress bar
+    progress_text = "Sedang mengambil data seluruh aset..."
+    my_bar = st.progress(0, text=progress_text)
+    
+    total_sheets = len(sheet_map)
+    for i, (name, gid_val) in enumerate(sheet_map.items()):
+        # Update progress
+        my_bar.progress((i + 1) / total_sheets, text=f"Mengambil data {name}...")
+        
+        # Fetch
+        d = _fetch_data_raw(gid_val)
+        if not d.empty:
+            d['Jenis Aset'] = name
+            all_dfs.append(d)
+            
+        # Small sleep to be gentle
+        time.sleep(0.1)
+            
+    my_bar.empty()
+    
+    # Combine valid results
+    if all_dfs:
+        return pd.concat(all_dfs, ignore_index=True)
+    return pd.DataFrame()
 
 @st.cache_data(ttl=60)
 def load_tier_data():
@@ -863,15 +1000,82 @@ loader_placeholder.markdown("""
 <div class="loader-container">
     <div class="spinner-box"></div>
     <div class="loader-text">Memuat Data Dashboard MTU</div>
-    <div class="loader-subtext">Mohon tunggu sebentar...</div>
+    <div class="loader-subtext">Mohon tunggu sebentar (Mengambil Semua Aset)...</div>
 </div>
 """, unsafe_allow_html=True)
 
+
+# ------------------------------------------------------------------
+# SIDEBAR HEADER & GLOBAL SETTINGS (Placed here to impact Data Loading)
+# ------------------------------------------------------------------
+with st.sidebar:
+    # Reset layout styles when in dashboard mode
+    if st.session_state.get('authenticated', False):
+        reset_layout_style()
+
+    # --- User Profile Card ---
+    # Extract username for display
+    user_initial = st.session_state.current_user[0].upper() if st.session_state.current_user else "U"
+    username = st.session_state.current_user.split('@')[0] if st.session_state.current_user else "User"
+    
+    st.markdown(f"""
+    <div class="sidebar-user-card">
+        <div class="user-avatar">{user_initial}</div>
+        <div class="user-name">{username}</div>
+        <div class="user-role">PLN Administrator</div>
+    </div>
+    """, unsafe_allow_html=True)
+    
+    if st.button("Logout", key="logout_btn", use_container_width=True):
+        logout()
+        
+    st.markdown('<hr class="sidebar-divider">', unsafe_allow_html=True)
+    
+    # --- Navigation Section ---
+    st.markdown('<p class="sidebar-section-header">NAVIGASI DATA</p>', unsafe_allow_html=True)
+
+    # Map of Sheet Name to GID
+    sheet_map = {
+        "PMS": "815928826", 
+        "PMT": "999899224",
+        "CVT/PT": "2081230629",
+        "CT": "923569848",
+        "LA": "1259916228",
+        "TRAFO": "1983361484",
+        "NGR": "1814751962",
+        "KAPASITOR": "972866794",
+        "REAKTOR": "1257339115"
+    }
+    
+    # Options: Total First as Default
+    dropdown_opts = ["Total Seluruh Aset"] + list(sheet_map.keys())
+    
+    # Modern Collapsible Menu (Expander)
+    with st.expander("📂 Pilih Jenis Aset (Sheet)", expanded=False):
+        selected_sheet_name = st.radio(
+            "Jenis Data:", 
+            dropdown_opts, 
+            index=0, # Default to Total
+            key="global_sheet_selector",
+            label_visibility="collapsed"
+        )
+    
+    # st.write("---")
+
 try:
     # Heavy Data Loading Tasks
-    df = load_data()
     df_tier = load_tier_data()
     
+    if selected_sheet_name == "Total Seluruh Aset":
+        # Load ALL sheets using cached parallel loader
+        df = load_all_sheets(sheet_map)
+    else:    
+        # Load Single Sheet
+        current_gid = sheet_map[selected_sheet_name]
+        df = load_data(gid=current_gid)
+        if not df.empty:
+            df['Jenis Aset'] = selected_sheet_name
+
     if not df.empty and not df_tier.empty:
         df = merge_with_coordinates(df, df_tier)
         
@@ -1121,22 +1325,15 @@ def create_mtu_map(df_with_coords):
 
 # --- Sidebar ---
 with st.sidebar:
-    # Reset layout styles when in dashboard mode
-    if st.session_state.get('authenticated', False):
-        reset_layout_style()
-
-    # User info and logout button
-    st.markdown(f"👤 **User:** {st.session_state.current_user}")
-    if st.button("Logout", use_container_width=True):
-        logout()
-    st.write("---")
+    # (Header moved to top)
     
-    st.markdown("## Filter Dashboard")
-    st.caption("Monitoring Usulan Penggantian MTU")
-    st.write("---")
+    st.markdown('<hr class="sidebar-divider">', unsafe_allow_html=True)
+    st.markdown('<p class="sidebar-section-header">FILTER DASHBOARD</p>', unsafe_allow_html=True)
+    # st.caption("Monitoring Usulan Penggantian MTU")
+    # st.write("---")
     
     # --- Filter Kategori Utama (moved from main content) ---
-    st.markdown("### Filter Kategori Utama")
+    # st.markdown("### Filter Kategori Utama")
     nav_filter = st.radio(
         "Pilih Kategori:",
         ["All Data", "Anomali", "Obsolete", "Uprating"],
@@ -1154,7 +1351,7 @@ with st.sidebar:
     else:
         st.info("📊 Menampilkan: **Semua Data**")
     
-    st.write("---")
+    # st.write("---")
     # -------------------------------------------------------
     
     if not df.empty:
@@ -1245,8 +1442,7 @@ with st.sidebar:
             st.session_state['selected_upt'] = []
             selected_upt = []
         
-        # --- Filter Kategori Group (Anomali, Obsolete, Uprating) ---
-        # Ini permintaan user: "buatkan filter juag untuk anomaly, obsolotate dan juga uprating"
+        # --- Filter Kategori Group (Based on nav_filter radio) ---
         if 'Kriteria Usulan' in df.columns:
             def get_kategori_group(val):
                 s = str(val).lower()
@@ -1255,77 +1451,24 @@ with st.sidebar:
                 if 'uprating' in s: return 'Uprating'
                 return 'Lainnya'
             
-            # Kita buat column temporary di filtered_df untuk filtering
+            # Create temporary column for filtering
             filtered_df.loc[:, 'Kategori_Group'] = filtered_df['Kriteria Usulan'].apply(get_kategori_group)
             
-            group_list = ['Anomali', 'Obsolete', 'Uprating', 'Lainnya']
-            # Filter hanya group yang ada di data
-            avail_groups = sorted(filtered_df['Kategori_Group'].unique())
-            
-            selected_groups = st.multiselect("Filter Kategori Utama", avail_groups, default=avail_groups)
-            
-            if not selected_groups:
-                selected_groups = avail_groups
-            
-            # Apply Filter
-            filtered_df = filtered_df[filtered_df['Kategori_Group'].isin(selected_groups)]
+            # Apply Filter based on 'Pilih Kategori' (nav_filter) selection from top of sidebar
+            if nav_filter == "Anomali":
+               filtered_df = filtered_df[filtered_df['Kategori_Group'] == 'Anomali']
+            elif nav_filter == "Obsolete":
+               filtered_df = filtered_df[filtered_df['Kategori_Group'] == 'Obsolete']
+            elif nav_filter == "Uprating":
+               filtered_df = filtered_df[filtered_df['Kategori_Group'] == 'Uprating']
+            # If "All Data", do nothing (keep all)
         # -----------------------------------------------------------
         
         # Simpan filtered_df sebelum filter Kriteria (yg detail)/Tahun untuk perhitungan per UPT
         filtered_df_before_criteria = filtered_df.copy()
         
-        # Filter Kriteria Usulan - Dropdown dengan Checkbox
-        # IMPORTANT: Get kriteria list from ALL selected UPTs, not just filtered_df
-        # This ensures all criteria from all selected UPTs are available
-        if 'Kriteria Usulan' in df.columns and not df.empty:
-            # Get kriteria from all data for selected UPTs (before any other filters)
-            # Use selected_upt from the variable above
-            if selected_upt:
-                df_selected_upts = df[df['UPT'].isin(selected_upt)]
-            else:
-                df_selected_upts = df
-            kriteria_list = sorted(list(df_selected_upts['Kriteria Usulan'].dropna().unique()))
-            
-            if kriteria_list:
-                with st.expander("Kriteria Usulan", expanded=False):
-                    # Select All checkbox
-                    select_all_kriteria = st.checkbox("Pilih Semua Kriteria", value=True, key="select_all_kriteria")
-                    
-                    if 'selected_kriteria' not in st.session_state or select_all_kriteria:
-                        st.session_state['selected_kriteria'] = kriteria_list.copy()
-                    
-                    selected_kriteria = []
-                    for kriteria in kriteria_list:
-                        default_val = select_all_kriteria or (kriteria in st.session_state.get('selected_kriteria', []))
-                        if st.checkbox(kriteria, value=default_val, key=f"kriteria_{kriteria}"):
-                            selected_kriteria.append(kriteria)
-                    
-                    # Jika tidak ada yang dipilih, gunakan semua kriteria
-                    if not selected_kriteria:
-                        selected_kriteria = kriteria_list
-                    
-                    st.session_state['selected_kriteria'] = selected_kriteria
-                # Apply filter to filtered_df
-                # Handle NaN/None values - include them if they exist
-                if 'Kriteria Usulan' in filtered_df.columns:
-                    # Filter: include rows where Kriteria Usulan is in selected_kriteria OR is NaN/None
-                    mask = filtered_df['Kriteria Usulan'].isin(selected_kriteria) | filtered_df['Kriteria Usulan'].isna()
-                    filtered_df = filtered_df[mask]
-            else:
-                st.session_state['selected_kriteria'] = []
-        elif 'Kriteria Usulan' in filtered_df.columns and not filtered_df.empty:
-            # Fallback: use filtered_df if df doesn't have the column
-            kriteria_list = sorted(list(filtered_df['Kriteria Usulan'].dropna().unique()))
-            if kriteria_list:
-                selected_kriteria = st.multiselect("Kriteria Usulan", kriteria_list, default=kriteria_list)
-                if not selected_kriteria:
-                    selected_kriteria = kriteria_list
-                st.session_state['selected_kriteria'] = selected_kriteria
-                filtered_df = filtered_df[filtered_df['Kriteria Usulan'].isin(selected_kriteria)]
-            else:
-                st.session_state['selected_kriteria'] = []
-        else:
-            st.session_state['selected_kriteria'] = []
+        # Filter Kriteria Usulan - REMOVED as per user request
+        st.session_state['selected_kriteria'] = []
         
         # Filter Tahun Usulan - Dropdown dengan Checkbox
         # IMPORTANT: Get tahun list from ALL selected UPTs, not just filtered_df
@@ -1379,15 +1522,25 @@ with st.sidebar:
             st.session_state['selected_years'] = []
         
         # Filter Tahun Disetujui - Dropdown dengan Checkbox
-        # Prioritize "Tahun Usulan Disetujui" column
+        # Prioritize known column names
         approval_col = None
-        if 'Tahun Usulan Disetujui' in df.columns:
-            approval_col = 'Tahun Usulan Disetujui'
-        else:
-            # Fallback: search for any column containing 'disetujui'
-            approval_cols = [c for c in df.columns if 'disetujui' in c.lower()]
-            if approval_cols:
-                approval_col = approval_cols[0]
+        # Potential column names for Approved Year
+        target_cols = ['Tahun Usulan Disetujui', 'Tahun Disetujui', 'Thn Disetujui', 'Tahun Persetujuan', 'Tahun Penetapan', 'Year Approved']
+        
+        # 1. Try exact matches from our list
+        for col in target_cols:
+            if col in df.columns:
+                approval_col = col
+                break
+        
+        # 2. Fallback: search for keywords if specific name not found
+        if not approval_col:
+            keywords = ['disetujui', 'persetujuan', 'approved', 'penetapan']
+            for kw in keywords:
+                 matches = [c for c in df.columns if kw in c.lower()]
+                 if matches:
+                     approval_col = matches[0]
+                     break
         
         if approval_col and not df.empty:
             # Get tahun disetujui from all data for selected UPTs (before any other filters)
@@ -1440,13 +1593,13 @@ with st.sidebar:
             st.session_state['selected_approval_years'] = []
             
         
-        st.write("---")
+        # st.write("---")
         # Removed Filter Tambahan as per user request
 
             
         st.caption(f"Menampilkan {len(filtered_df)} usulan")
         
-        st.write("---")
+        # st.write("---")
         with st.expander("Info Kategori & Prioritas"):
             st.markdown("""
             **Kategori (Berdasarkan Kolom Kriteria Usulan):**
@@ -1469,7 +1622,7 @@ with st.sidebar:
     else:
         filtered_df = pd.DataFrame()
         
-    st.write("---")
+    # st.write("---")
     if st.button("Reload Data", type="primary"):
         st.cache_data.clear()
         st.rerun()
@@ -2331,54 +2484,11 @@ else:
     # Detail Data Table
     st.markdown('<div class="chart-box">', unsafe_allow_html=True)
     
-    # Header area for Table with Selectbox
-    col_tbl_title, col_tbl_sel = st.columns([2, 1])
-    with col_tbl_title:
-        st.markdown('<div class="chart-title">Detail Data Usulan</div>', unsafe_allow_html=True)
-    
-    with col_tbl_sel:
-        sheet_options = {
-            "Default (Data Dashboard)": "815928826", # PMS
-            "PMS": "815928826",
-            "PMT": "999899224",
-            "CVT/PT": "2081230629",
-            "CT": "923569848",
-            "LA": "1259916228",
-            "TRAFO": "1983361484",
-            "NGR": "1814751962",
-            "KAPASITOR": "972866794",
-            "REAKTOR": "1257339115"
-        }
-        selected_sheet = st.selectbox("Pilih Jenis Data (Sheet):", list(sheet_options.keys()), key="sheet_selector", label_visibility="collapsed")
-    
-    # Determine which dataframe to use for table
-    table_source_df = filtered_df # Default to filtered main data
-    
-    if selected_sheet != "Default (Data Dashboard)":
-        target_gid = sheet_options[selected_sheet]
-        # Load specific sheet data
-        with st.spinner(f"Memuat data {selected_sheet}..."):
-            table_source_df = load_data(gid=target_gid)
-            st.toast(f"Menampilkan data: {selected_sheet} ({len(table_source_df)} baris)")
-    
-    # Now use table_source_df instead of filtered_df for the TABLE display logic below
-    filtered_df_backup = filtered_df # Keep reference to main filtered_df
-    filtered_df = table_source_df # Temporarily swap for table logic (or rename variable below)
-    
-    # RE-ASSIGN filtered_df variable for the scope of TABLE rendering nicely
-    # Note: Ideally we should refactor 'filtered_df' to 'display_df' in the table block, 
-    # but 'filtered_df' is used in many places below. 
-    # Swapping it here affects only the code below in this run.
-    
     # 1. Prepare Columns to Show
-    # Define a logical order for known spreadsheet columns
-    desired_order = [
-         'UPT', 'Gardu Induk', 'Bay', 'Merk', 'Tipe', 'No Seri', 'Tahun Buat', 'Umur',
-         'Tier Gardu Induk', 'Tingkat Resiko', 'Kondisi Teknis (AHI dan 149)', 'AHI',
-         'Kriteria Usulan', 'Kriteria Usulan Penggantian', 'Prioritas_Finale', 
-         'Rencana Tahun Usulan', 'Clean_Year_Plan', 'No Surat Usulan', 'Tahun Disetujui',
-         'Catatan/Keterangan', 'Subsistem', 'Peruntukan', 'TechIdNumber', 'Tanggal Uji Terakhir'
-    ]
+    # Use all columns available in the dataframe
+    
+    # Title with Count
+    st.markdown(f'<div class="chart-title">Detail Data Usulan: {selected_sheet_name} ({len(filtered_df)} Data)</div>', unsafe_allow_html=True)
     
     show_cols = []
     
